@@ -31,7 +31,7 @@ end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VERSION = "2027.01.02-sanny"
+local VERSION = "2027.01.02-sanny2"
 
 --// Environment
 
@@ -88,7 +88,7 @@ local Theme = {
 --// Layout
 
 local WIN_W, WIN_H = 940, 660
-local TOP_H = 72
+local TOP_H = 96
 local SIDE_W = 200
 local PAGE_PAD = 16
 local COL_GAP = 14
@@ -161,6 +161,7 @@ local Defaults = {}
 local Actions = {}
 local StatusLabels = {}
 local headerStatusLabel = nil
+local fruitBarLabel = nil
 
 local activeSlider = nil
 local visible = true
@@ -2179,6 +2180,35 @@ hideBtn.Activated:Connect(function()
 	setVisible(false)
 end)
 
+-- Fruit spawn info bar (always visible while the menu is open)
+do
+	local fruitBar = create("Frame", {
+		Name = "FruitBar",
+		BackgroundColor3 = Theme.Black,
+		BackgroundTransparency = 0.35,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 70),
+		Size = UDim2.new(1, 0, 0, 25),
+		ZIndex = 5,
+		Parent = header,
+	})
+	create("Frame", {
+		BackgroundColor3 = Theme.BorderSoft,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 0, 0),
+		Size = UDim2.new(1, 0, 0, 1),
+		ZIndex = 6,
+		Parent = fruitBar,
+	})
+	fruitBarLabel = makeLabel(fruitBar, "FRUITS ON MAP: 0  //  NEXT SPAWN: --:--", UDim2.fromOffset(69, 0), UDim2.new(1, -90, 1, 0), {
+		TextSize = 11,
+		Font = Enum.Font.GothamSemibold,
+		TextColor3 = Theme.TextSoft,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 6,
+	})
+end
+
 --// Sidebar
 
 local sidebar = create("Frame", {
@@ -2579,6 +2609,11 @@ local farmState = {
 	flyTween = nil,
 	flyGoal = nil,
 	flyEndAt = 0,
+	flyStartPos = nil,
+	flyStartDist = 0,
+	flyBestDist = 0,
+	flyStartedAt = 0,
+	flightBlockedUntil = 0,
 	chestCollected = {},
 	chestTarget = nil,
 	fruitTries = {},
@@ -2607,6 +2642,7 @@ local farmState = {
 	noclipChar = nil,
 	noclipSaved = {},
 	combatResolveAt = 0,
+	combatStartedAt = 0,
 	statusQuest = "none",
 	statusMobs = 0,
 	statusTarget = "none",
@@ -2651,12 +2687,19 @@ local function cancelFly()
 	end
 	farmState.flyGoal = nil
 	farmState.flyEndAt = 0
+	farmState.flyStartPos = nil
+	farmState.flyStartDist = 0
+	farmState.flyBestDist = 0
+	farmState.flyStartedAt = 0
 end
 
 local function flyTo(pos, speed)
 	local _, hrp = getCharacter()
 	if not hrp then
 		cancelFly()
+		return false
+	end
+	if os.clock() < farmState.flightBlockedUntil then
 		return false
 	end
 	local dist = (hrp.Position - pos).Magnitude
@@ -2681,10 +2724,16 @@ local function flyTo(pos, speed)
 	farmState.flyTween = tween
 	farmState.flyGoal = pos
 	farmState.flyEndAt = os.clock() + duration
+	farmState.flyStartPos = hrp.Position
+	farmState.flyStartDist = dist
+	farmState.flyBestDist = dist
+	farmState.flyStartedAt = os.clock()
 	tween.Completed:Connect(function()
 		if farmState.flyTween == tween then
 			farmState.flyTween = nil
 			farmState.flyGoal = nil
+			farmState.flyStartPos = nil
+			farmState.flyBestDist = 0
 		end
 	end)
 	tween:Play()
@@ -3060,26 +3109,12 @@ local function handleAutoQuest(now, hrp)
 	if not desired then
 		return false
 	end
-	local active = detectActiveQuest()
-	if active and active.label == desired.label then
+	if isQuestVisible() then
+		local active = detectActiveQuest()
+		local title = getQuestTitleText()
 		farmState.questPhase = "idle"
 		farmState.questKey = nil
-		farmState.statusQuest = active.label
-		return false
-	end
-	if active and active.label ~= desired.label then
-		if now - farmState.lastAbandon < 1.5 then
-			return false
-		end
-		local commF = getCommF()
-		if commF then
-			farmState.lastAbandon = now
-			farmState.statusPhase = "abandoning old quest"
-			pcall(function()
-				commF:InvokeServer("AbandonQuest")
-			end)
-			return true
-		end
+		farmState.statusQuest = active and active.label or tostring(title or "active quest")
 		return false
 	end
 
@@ -3184,7 +3219,7 @@ local function getGroundFruits()
 		end
 	end
 	scan(workspace)
-	for _, folderName in ipairs({ "Fruits", "Fruit", "FruitSpawns" }) do
+	for _, folderName in ipairs({ "Fruits", "Fruit", "FruitSpawns", "AppleSpawner" }) do
 		local folder = workspace:FindFirstChild(folderName)
 		if folder and folder ~= workspace then
 			scan(folder)
@@ -3601,12 +3636,27 @@ local function resolveCombat()
 	if netHit and not farmState.hitCaptureInstalled then
 		pcall(installHitCapture)
 	end
+	if netHit and farmState.combatStartedAt == 0 then
+		farmState.combatStartedAt = os.clock()
+	end
 end
 
 local function ensureCombat()
 	if (not combatFramework or not combatController or not netAttack or not netHit or not farmState.hitId) and os.clock() >= farmState.combatResolveAt then
 		farmState.combatResolveAt = os.clock() + 1
 		pcall(resolveCombat)
+	end
+	if netHit and not farmState.hitId and farmState.combatStartedAt > 0 and os.clock() - farmState.combatStartedAt > 2 then
+		local ok, id = pcall(function()
+			local thread = coroutine.running()
+			return tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(thread):sub(11, 15)
+		end)
+		if ok and type(id) == "string" and #id >= 6 then
+			farmState.hitId = id
+			pcall(function()
+				netHit:FireServer(id)
+			end)
+		end
 	end
 end
 
@@ -3674,24 +3724,30 @@ local function performFastAttack(char, targets, radius)
 			pcall(function()
 				netAttack:FireServer(0.4, combo)
 			end)
-			local chunkSize = 50
-			for i = 1, #targets, chunkSize do
-				local hits = {}
-				local primaryPart = nil
-				for j = i, math.min(i + chunkSize - 1, #targets) do
-					local t = targets[j]
-					local part = t.head or t.part
-					if part and part.Parent then
-						if not primaryPart then
-							primaryPart = part
-						end
-						hits[#hits + 1] = { t.model, part }
-					end
-				end
-				if primaryPart and #hits > 0 then
+			-- Send one RegisterHit per target with the real hitId (BF.lua style)
+			for _, t in ipairs(targets) do
+				local part = t.head or t.part
+				if part and part.Parent then
 					pcall(function()
-						netHit:FireServer(primaryPart, hits, nil, hitId)
+						netHit:FireServer(part, {}, nil, hitId)
 					end)
+				end
+			end
+		end
+	end
+	local leftClick = tool and tool:FindFirstChild("LeftClickRemote")
+	if leftClick then
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		if hrp then
+			for _, t in ipairs(targets) do
+				local part = t.head or t.part
+				if part and part.Parent then
+					local dir = part.Position - hrp.Position
+					if dir.Magnitude > 0.01 then
+						pcall(function()
+							leftClick:FireServer(dir.Unit, 1)
+						end)
+					end
 				end
 			end
 		end
@@ -3843,6 +3899,36 @@ local function handleUltima(now, char, hrp)
 	end
 end
 
+local function getFruitIntervalSeconds()
+	local ok, t = pcall(function()
+		return os.date("*t")
+	end)
+	if ok and t and (t.wday == 1 or t.wday == 7) then
+		return 45 * 60
+	end
+	return 60 * 60
+end
+
+local function getNextFruitSpawnSeconds()
+	local ok, elapsed = pcall(function()
+		return tonumber(workspace.DistributedGameTime) or 0
+	end)
+	if not ok then
+		elapsed = 0
+	end
+	local interval = getFruitIntervalSeconds()
+	local remaining = interval - (elapsed % interval)
+	if remaining <= 0 then
+		remaining = interval
+	end
+	return remaining, interval
+end
+
+local function formatTimer(seconds)
+	seconds = math.max(0, math.floor((tonumber(seconds) or 0) + 0.5))
+	return string.format("%02d:%02d", math.floor(seconds / 60), seconds % 60)
+end
+
 local function updateFarmStatus(now)
 	if now - farmState.lastStatus < 0.25 then
 		return
@@ -3850,6 +3936,19 @@ local function updateFarmStatus(now)
 	farmState.lastStatus = now
 	local active = detectActiveQuest()
 	local questLabel = active and active.label or "none"
+	local groundFruits = getGroundFruits()
+	local fruitCount = #groundFruits
+	local nextSpawn, interval = getNextFruitSpawnSeconds()
+	if fruitBarLabel then
+		fruitBarLabel.Text = string.format(
+			"FRUITS ON MAP: %d  //  NEXT FRUIT SPAWN: %s  //  SPAWN EVERY %dm  //  AUTO FRUIT: %s",
+			fruitCount,
+			formatTimer(nextSpawn),
+			math.floor(interval / 60),
+			State["farm.autoFruit"] == true and "ON" or "OFF"
+		)
+	end
+	farmState.statusFruits = fruitCount
 	local anyFarm = farmState.manualActive
 		or State["farm.ultima"] == true
 		or State["farm.autoTp"] == true
@@ -3930,6 +4029,29 @@ local function farmTick()
 		pcall(function()
 			hrp.AssemblyLinearVelocity = Vector3.zero
 		end)
+		if farmState.flyGoal and farmState.flyStartPos then
+			local curDist = (hrp.Position - farmState.flyGoal).Magnitude
+			if curDist < farmState.flyBestDist then
+				farmState.flyBestDist = curDist
+			end
+			local movedBack = curDist > farmState.flyBestDist + 25
+			local backToStart = (hrp.Position - farmState.flyStartPos).Magnitude < 15
+				and now - farmState.flyStartedAt > 0.8
+				and farmState.flyBestDist < farmState.flyStartDist - 20
+			if (movedBack or backToStart) and now - farmState.flyStartedAt > 0.5 then
+				cancelFly()
+				farmState.flightBlockedUntil = now + 5
+				if farmState.manualActive then
+					farmState.manualActive = false
+					farmState.manualGoal = nil
+					farmState.statusPhase = "flight stopped (anti-cheat)"
+					farmState.statusTarget = "Stopped at current position"
+				else
+					farmState.statusPhase = "flight stopped (anti-cheat)"
+				end
+				return
+			end
+		end
 	end
 
 	if farmState.manualActive then
@@ -3937,8 +4059,7 @@ local function farmTick()
 		if not goal then
 			farmState.manualActive = false
 		else
-			local dist = (hrp.Position - goal).Magnitude
-			local speed = math.max(tonumber(State["farm.flySpeed"]) or 150, dist / 20)
+			local speed = tonumber(State["farm.flySpeed"]) or 150
 			local arrived = travelTo(goal, speed, 8)
 			farmState.statusPhase = "manual flight"
 			farmState.statusTarget = arrived and "Island (arrived)" or "Island (flying)"
