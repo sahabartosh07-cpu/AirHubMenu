@@ -2202,7 +2202,7 @@ end
 --// Rivals: Wallbang + Silent Aim (shoot through walls / redirect shots)
 
 local wallbangTarget = nil -- { player, character, part }
-local wallbangLastFire = 0
+local wallbangLastFire = -math.huge
 local wallbangNextHookAttempt = 0
 local wallbangHooksBusy = false
 local wallbangHooksWanted = false
@@ -2211,6 +2211,9 @@ local wallbangNamecallHooked = false
 local wallbangOriginalUtilRaycast = nil
 local wallbangOldNamecall = nil
 local wallbangMouseDown = false
+local wallbangGunHooked = false
+local wallbangOrigGunStartShooting = nil
+local wallbangShotDepth = 0
 
 -- Rivals modules (resolved lazily while Wallbang / Silent Aim is enabled)
 local rivalsUtil = nil
@@ -2218,9 +2221,24 @@ local rivalsCons = nil
 local rivalsElib = nil
 local rivalsFctrl = nil
 local rivalsUseRem = nil
-local rivalsHookedLf = nil
-local rivalsOrigGetCameraData = nil
-local rivalsCameraDataWrapper = nil
+local rivalsGun = nil
+
+-- Shot-scoped hooks: raycasts and camera data are only altered while a weapon
+-- shot is actually being computed (inside Gun.StartShooting / our fire call).
+-- This keeps CameraController and every other game system untouched.
+local function inRivalsShot()
+	return wallbangShotDepth > 0
+end
+
+local function runInRivalsShot(fn)
+	wallbangShotDepth = wallbangShotDepth + 1
+	local res = table.pack(pcall(fn))
+	wallbangShotDepth = math.max(wallbangShotDepth - 1, 0)
+	if not res[1] then
+		error(res[2], 0)
+	end
+	return table.unpack(res, 2, res.n)
+end
 
 local function silentAimActive()
 	return State["aimbot.enabled"] == true
@@ -2319,6 +2337,13 @@ local function resolveRivalsModules()
 		end
 	end
 	local psc = LocalPlayer:FindFirstChild("PlayerScripts")
+	if not rivalsGun and psc then
+		local pmods = psc:FindFirstChild("Modules")
+		local itemTypes = pmods and pmods:FindFirstChild("ItemTypes")
+		if itemTypes then
+			rivalsGun = tryRequire(itemTypes:FindFirstChild("Gun"))
+		end
+	end
 	local ctrls = psc and psc:FindFirstChild("Controllers")
 	local fcInst = ctrls and ctrls:FindFirstChild("FighterController")
 	if fcInst and not rivalsFctrl then
@@ -2482,6 +2507,112 @@ local function getEquippedGun(lf)
 	return nil
 end
 
+-- Rewrites the shot packet returned by the game's GetCameraData so it aims at
+-- the target while keeping the exact format (encoded tables or raw CFrames)
+-- and any extra return values produced by the game.
+local function rewriteCameraData(lf, tgt, data)
+	if type(data) ~= "table" or not tgt or not tgt.part or not tgt.part.Parent then
+		return nil
+	end
+	local k0, k1, k2, k3 = utf8.char(0), utf8.char(1), utf8.char(2), utf8.char(3)
+	local v0, v1 = data[k0], data[k1]
+	local encoded = type(v0) == "table" or type(v1) == "table"
+	local util = rivalsUtil
+	local decode = util and util.DecodeCFrame
+	local encode = util and util.EncodeCFrame
+	local cf0, cf1
+	if typeof(v0) == "CFrame" then
+		cf0 = v0
+	elseif type(v0) == "table" and type(decode) == "function" then
+		local ok, cf = pcall(decode, util, v0)
+		if ok and typeof(cf) == "CFrame" then
+			cf0 = cf
+		end
+	end
+	if typeof(v1) == "CFrame" then
+		cf1 = v1
+	elseif type(v1) == "table" and type(decode) == "function" then
+		local ok, cf = pcall(decode, util, v1)
+		if ok and typeof(cf) == "CFrame" then
+			cf1 = cf
+		end
+	end
+
+	local aimPos = tgt.part.Position
+	if cf0 and cf1 then
+		local out = table.clone(data)
+		local aim0 = CFrame.lookAt(cf0.Position, aimPos)
+		local aim1 = CFrame.lookAt(cf1.Position, aimPos)
+		if encoded then
+			if type(encode) ~= "function" then
+				return nil
+			end
+			local okE0, enc0 = pcall(encode, util, aim0)
+			local okE1, enc1 = pcall(encode, util, aim1)
+			if not (okE0 and okE1 and enc0 ~= nil and enc1 ~= nil) then
+				return nil
+			end
+			out[k0] = enc0
+			out[k1] = enc1
+		else
+			out[k0] = aim0
+			out[k1] = aim1
+		end
+		out[k2] = tgt.part
+		local offCf = tgt.part.CFrame:ToObjectSpace(CFrame.new(aimPos))
+		if encoded then
+			local okE3, enc3 = pcall(encode, util, offCf)
+			if okE3 then
+				out[k3] = enc3
+			else
+				out[k3] = nil
+			end
+		else
+			out[k3] = offCf
+		end
+		return out
+	end
+
+	-- Fallback when the original packet cannot be decoded: build a complete
+	-- packet in the same encoding the game used.
+	local ok, dat = pcall(buildAimCameraData, lf, tgt, nil, not encoded)
+	if ok and type(dat) == "table" then
+		return dat
+	end
+	return nil
+end
+
+-- Temporarily wraps the local fighter's GetCameraData for the duration of one
+-- shot (same idea as the Neverlose/Rudra hooks): the original is always
+-- called first, its packet is only rewritten when it has a valid shape, and
+-- the original field is restored even if the shot errors.
+local function runWithAimCamera(lf, tgt, fn)
+	if not lf or type(lf.GetCameraData) ~= "function" then
+		return fn()
+	end
+	local origCam = lf.GetCameraData
+	local camWrapper
+	camWrapper = function(self, ...)
+		local res = table.pack(origCam(self, ...))
+		if type(res[1]) == "table" then
+			local okR, newData = pcall(rewriteCameraData, lf, tgt, res[1])
+			if okR and newData then
+				res[1] = newData
+			end
+		end
+		return table.unpack(res, 1, res.n)
+	end
+	lf.GetCameraData = camWrapper
+	local out = table.pack(pcall(fn))
+	if lf.GetCameraData == camWrapper then
+		lf.GetCameraData = origCam
+	end
+	if not out[1] then
+		error(out[2], 0)
+	end
+	return table.unpack(out, 2, out.n)
+end
+
 local function fireRivalsWeapon(tgt)
 	local lf = getLocalFighter()
 	if not lf or not tgt then
@@ -2492,8 +2623,7 @@ local function fireRivalsWeapon(tgt)
 		return false
 	end
 
-	-- Encoded shot data aimed at the target (used by the remote fallback and
-	-- also returned by the GetCameraData override when the weapon asks for it).
+	-- Encoded shot data aimed at the target (used by the remote fallback).
 	local enc = nil
 	if rivalsUtil then
 		local ok, dat = pcall(buildAimCameraData, lf, tgt, nil, false)
@@ -2506,55 +2636,64 @@ local function fireRivalsWeapon(tgt)
 	eq.IsEquipped = true
 	eq._destroyed = false
 
-	if type(eq.Input) == "function" then
-		local okI, did = pcall(eq.Input, eq, "StartShooting", false, false)
-		if okI and did then
-			return true
-		end
-	end
-
 	local called = false
-	if type(eq.StartShooting) == "function" then
-		local okS = pcall(eq.StartShooting, eq, false, false)
-		if okS then
-			called = true
-		end
-	end
+	local okFire = pcall(function()
+		runInRivalsShot(function()
+			runWithAimCamera(lf, tgt, function()
+				if type(eq.Input) == "function" then
+					local okI, did = pcall(eq.Input, eq, "StartShooting", false, false)
+					if okI and did then
+						called = true
+						return
+					end
+				end
 
-	-- Server-side fallback: send the shot through the same remote the weapon uses.
-	local oid = nil
-	if type(eq.Get) == "function" then
-		local okG, id = pcall(eq.Get, eq, "ObjectID")
-		if okG then
-			oid = id
-		end
-	elseif eq.ObjectID ~= nil then
-		oid = eq.ObjectID
-	end
-	if oid and enc and rivalsUseRem and type(rivalsUseRem.FireServer) == "function" then
-		local act = nil
-		if type(eq.ToEnum) == "function" then
-			local okT, v = pcall(eq.ToEnum, eq, "StartShooting")
-			if okT then
-				act = v
-			end
-		end
-		if act == nil and rivalsElib and type(rivalsElib.ToEnum) == "function" then
-			local okT, v = pcall(rivalsElib.ToEnum, rivalsElib, "StartShooting")
-			if okT then
-				act = v
-			end
-		end
-		if act ~= nil then
-			local okR = pcall(function()
-				rivalsUseRem:FireServer(oid, act, enc, true, false)
+				if type(eq.StartShooting) == "function" then
+					local okS = pcall(eq.StartShooting, eq, false, false)
+					if okS then
+						called = true
+					end
+				end
+
+				-- Server-side fallback: send the shot through the same remote the weapon uses.
+				local oid = nil
+				if type(eq.Get) == "function" then
+					local okG, id = pcall(eq.Get, eq, "ObjectID")
+					if okG then
+						oid = id
+					end
+				elseif eq.ObjectID ~= nil then
+					oid = eq.ObjectID
+				end
+				if oid and enc and rivalsUseRem and type(rivalsUseRem.FireServer) == "function" then
+					local act = nil
+					if type(eq.ToEnum) == "function" then
+						local okT, v = pcall(eq.ToEnum, eq, "StartShooting")
+						if okT then
+							act = v
+						end
+					end
+					if act == nil and rivalsElib and type(rivalsElib.ToEnum) == "function" then
+						local okT, v = pcall(rivalsElib.ToEnum, rivalsElib, "StartShooting")
+						if okT then
+							act = v
+						end
+					end
+					if act ~= nil then
+						local packet = { [utf8.char(1)] = enc }
+						local okR = pcall(function()
+							rivalsUseRem:FireServer(oid, act, packet, nil)
+						end)
+						if okR then
+							called = true
+						end
+					end
+				end
 			end)
-			if okR then
-				called = true
-			end
-		end
-	end
-	return called
+		end)
+	end)
+
+	return okFire and called
 end
 
 local function fireGeneric()
@@ -2595,65 +2734,6 @@ local function fireWeapon(tgt)
 	return fireGeneric()
 end
 
-local function restoreCameraDataOverride()
-	if rivalsHookedLf and rivalsOrigGetCameraData and rivalsCameraDataWrapper then
-		local lf = rivalsHookedLf
-		pcall(function()
-			if lf.GetCameraData == rivalsCameraDataWrapper then
-				lf.GetCameraData = rivalsOrigGetCameraData
-			end
-		end)
-	end
-	rivalsHookedLf = nil
-	rivalsOrigGetCameraData = nil
-	rivalsCameraDataWrapper = nil
-end
-
--- While Silent Aim / Wallbang is active, make the local fighter's
--- GetCameraData return shot data aimed at the target instead of the camera.
--- Rivals weapons call it when firing and send the result to the server.
-local function ensureCameraDataOverride()
-	local lf = getLocalFighter()
-	if not lf then
-		return
-	end
-	if rivalsHookedLf == lf and lf.GetCameraData == rivalsCameraDataWrapper then
-		return
-	end
-	if rivalsHookedLf then
-		restoreCameraDataOverride()
-	end
-	local orig = lf.GetCameraData
-	if type(orig) ~= "function" then
-		return
-	end
-	local wrapper
-	wrapper = function(self, wl, offCf, rawCf)
-		local tgt, isSilent = getShotTarget()
-		if tgt then
-			local okCam = true
-			if not isSilent then
-				local cam = workspace.CurrentCamera
-				if cam then
-					local toT = tgt.part.Position - cam.CFrame.Position
-					okCam = toT.Magnitude < 0.01 or cam.CFrame.LookVector:Dot(toT.Unit) >= 0.8
-				end
-			end
-			if okCam then
-				local ok, dat = pcall(buildAimCameraData, lf, tgt, offCf, rawCf)
-				if ok and dat then
-					return dat
-				end
-			end
-		end
-		return orig(lf, wl, offCf, rawCf)
-	end
-	rivalsHookedLf = lf
-	rivalsOrigGetCameraData = orig
-	rivalsCameraDataWrapper = wrapper
-	lf.GetCameraData = wrapper
-end
-
 -- Hooks the Rivals raycast chokepoints:
 --  * Utility.Raycast (weapon hitscan) is redirected at the target with an
 --    Include filter containing only the target's character, ignoring walls.
@@ -2671,9 +2751,53 @@ local function installWallbangHooks()
 		return fn
 	end
 
+	-- Gun.StartShooting marks the exact window in which the game computes a
+	-- shot. Camera data and raycasts are only redirected inside that window
+	-- (plus our own fireRivalsWeapon call), so CameraController's own
+	-- raycasts / GetCameraData calls are never touched.
+	if not wallbangGunHooked and type(hookfunction) == "function" and rivalsGun and type(rivalsGun.StartShooting) == "function" then
+		local originalGunShoot = rivalsGun.StartShooting
+		local hookGunShoot = wrap(function(self, ...)
+			local args = table.pack(...)
+			local function invoke()
+				return originalGunShoot(self, table.unpack(args, 1, args.n))
+			end
+			local isLocal = true
+			if self then
+				local cf = self.ClientFighter
+				if cf and cf.IsLocalPlayer ~= nil then
+					isLocal = cf.IsLocalPlayer == true
+				end
+			end
+			if not isLocal then
+				return invoke()
+			end
+			local tgt = getShotTarget()
+			local lf = tgt and getLocalFighter() or nil
+			if not tgt or not lf then
+				return invoke()
+			end
+			return runInRivalsShot(function()
+				return runWithAimCamera(lf, tgt, invoke)
+			end)
+		end)
+		local okHook, hooked = pcall(hookfunction, originalGunShoot, hookGunShoot)
+		if okHook then
+			if type(hooked) == "function" and hooked ~= hookGunShoot then
+				originalGunShoot = hooked
+			end
+			wallbangOrigGunStartShooting = originalGunShoot
+			rivalsGun.StartShooting = hookGunShoot
+			wallbangGunHooked = true
+		end
+	end
+
 	if not wallbangUtilityHooked and type(hookfunction) == "function" and rivalsUtil and type(rivalsUtil.Raycast) == "function" then
 		local original = rivalsUtil.Raycast
 		local hookFn = wrap(function(self, origin, targetPos, distance, filter, filterType, ...)
+			if not inRivalsShot() then
+				return original(self, origin, targetPos, distance, filter, filterType, ...)
+			end
 			local tgt, isSilent = getShotTarget()
 			if not tgt then
 				return original(self, origin, targetPos, distance, filter, filterType, ...)
@@ -2708,10 +2832,11 @@ local function installWallbangHooks()
 		end)
 		local okHook, hooked = pcall(hookfunction, original, hookFn)
 		if okHook then
-			wallbangOriginalUtilRaycast = original
-			if hooked ~= nil then
-				rivalsUtil.Raycast = hooked
+			if type(hooked) == "function" and hooked ~= hookFn then
+				original = hooked
 			end
+			wallbangOriginalUtilRaycast = original
+			rivalsUtil.Raycast = hookFn
 			wallbangUtilityHooked = true
 		end
 	end
@@ -2725,6 +2850,9 @@ local function installWallbangHooks()
 					return old(self, ...)
 				end
 				if type(checkcaller) == "function" and checkcaller() then
+					return old(self, ...)
+				end
+				if not inRivalsShot() then
 					return old(self, ...)
 				end
 				local tgt, isSilent = getShotTarget()
@@ -2777,7 +2905,7 @@ end
 
 function resetWallbang()
 	wallbangTarget = nil
-	wallbangLastFire = 0
+	wallbangLastFire = -math.huge
 	if wallbangMouseDown and type(mouse1release) == "function" then
 		pcall(mouse1release)
 	end
@@ -2839,9 +2967,6 @@ local function updateRivals(cam, vp)
 		if wallbangTarget then
 			resetWallbang()
 		end
-		if rivalsHookedLf then
-			restoreCameraDataOverride()
-		end
 		wallbangHooksWanted = false
 		return
 	end
@@ -2884,14 +3009,6 @@ local function updateRivals(cam, vp)
 	wallbangTarget = wbTarget
 
 	local shotTarget = silentTgt or wbTarget
-
-	-- Keep the shot-data override installed while it can be used, remove it
-	-- as soon as neither Silent Aim nor Wallbang has a target.
-	if silentTgt or (wallbangOn and wbTarget and State["rivals.raycastBypass"] == true) then
-		ensureCameraDataOverride()
-	elseif rivalsHookedLf then
-		restoreCameraDataOverride()
-	end
 
 	if not shotTarget then
 		wallbangLastFire = 0
@@ -3498,9 +3615,11 @@ local function destroy()
 	resetWallbang()
 	aimRunning = false
 	wallbangHooksWanted = false
-	if rivalsHookedLf then
-		restoreCameraDataOverride()
-	end
+	pcall(function()
+		if wallbangOrigGunStartShooting and rivalsGun then
+			rivalsGun.StartShooting = wallbangOrigGunStartShooting
+		end
+	end)
 	pcall(function()
 		if wallbangOriginalUtilRaycast then
 			local mods = ReplicatedStorage:FindFirstChild("Modules")
