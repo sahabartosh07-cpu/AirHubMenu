@@ -31,7 +31,7 @@ end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VERSION = "2027.01.06-hook"
+local VERSION = "2027.01.07-hook"
 
 --// Environment
 
@@ -2660,6 +2660,7 @@ local farmState = {
 	manualGoal = nil,
 	hitId = nil,
 	combo = 0,
+	attackVariant = 0,
 	hitCaptureInstalled = false,
 	noFruits = false,
 	auraNext = 0,
@@ -3739,7 +3740,22 @@ local function getAuraTargets(hrp, radius)
 	return targets
 end
 
+local function getHitPart(model)
+	if not model then
+		return nil
+	end
+	return model:FindFirstChild("ModelHitbox")
+		or model:FindFirstChild("UpperTorso")
+		or model:FindFirstChild("Head")
+		or model:FindFirstChild("HumanoidRootPart")
+		or model.PrimaryPart
+		or model:FindFirstChildWhichIsA("BasePart", true)
+end
+
 local function pullMobsToAnchor(anchor, targets)
+	pcall(function()
+		sethiddenproperty(LocalPlayer, "SimulationRadius", 1e9)
+	end)
 	local count = 0
 	for _, t in ipairs(targets) do
 		if count >= 150 then
@@ -3748,11 +3764,21 @@ local function pullMobsToAnchor(anchor, targets)
 		if not t.isPlayer then
 			count = count + 1
 			local angle = count * 2.399963
-			local ring = 4 + (count % 4) * 1.5
-			local pos = anchor + Vector3.new(math.cos(angle) * ring, 1, math.sin(angle) * ring)
+			local ring = 1.5 + (count % 3) * 0.8
+			local pos = anchor + Vector3.new(math.cos(angle) * ring, 0, math.sin(angle) * ring)
 			pcall(function()
-				t.part.CFrame = CFrame.new(pos, anchor)
-				t.part.AssemblyLinearVelocity = Vector3.zero
+				local part = t.part
+				part.CFrame = CFrame.new(pos, anchor)
+				part.AssemblyLinearVelocity = Vector3.zero
+				part.CanCollide = false
+				if part.Size.X < 30 then
+					part.Size = Vector3.new(30, 30, 30)
+					part.Transparency = 0.85
+				end
+				if t.hum then
+					t.hum.WalkSpeed = 0
+					t.hum.JumpPower = 0
+				end
 			end)
 		end
 	end
@@ -3907,50 +3933,76 @@ local function performFastAttack(char, targets, radius)
 			combatController.hitboxMagnitude = math.max(tonumber(radius) or 60, 60)
 		end)
 	end
+	local primaryModel = nil
 	local primaryPart = nil
-	local hits = {}
+	local primaryHead = nil
+	local allParts = {}
+	local compactOthers = {}
+	local hrpTable = {}
 	for _, t in ipairs(targets) do
 		local model = t.model
 		if model and model.Parent then
-			local head = t.head or t.part
-			if not primaryPart and head then
-				primaryPart = head
+			local hitPart = getHitPart(model) or t.head or t.part
+			if not primaryModel then
+				primaryModel = model
+				primaryPart = hitPart
+				primaryHead = model:FindFirstChild("Head") or hitPart
 			end
 			local added = false
 			for _, part in ipairs(model:GetChildren()) do
 				if part:IsA("BasePart") then
-					hits[#hits + 1] = { model, part }
+					allParts[#allParts + 1] = { model, part }
 					added = true
 				end
 			end
-			if not added and head and head.Parent then
-				hits[#hits + 1] = { model, head }
+			if not added and hitPart and hitPart.Parent then
+				allParts[#allParts + 1] = { model, hitPart }
+			end
+			if model ~= primaryModel and hitPart then
+				compactOthers[#compactOthers + 1] = { model, hitPart }
+			end
+			local root = model:FindFirstChild("HumanoidRootPart")
+			if root then
+				hrpTable[#hrpTable + 1] = { model, root }
 			end
 		end
 	end
-	if primaryPart and #hits > 0 then
+	if primaryPart and #allParts > 0 then
+		local hitId = farmState.hitId
+		if not hitId then
+			local ok, generated = pcall(function()
+				return tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+			end)
+			if ok then
+				hitId = generated
+			end
+		end
+		farmState.attackVariant = (farmState.attackVariant % 4) + 1
+		local variant = farmState.attackVariant
 		if sendHitsFunc then
 			pcall(function()
-				sendHitsFunc(primaryPart, hits)
+				sendHitsFunc(primaryHead or primaryPart, allParts)
 			end)
 		end
-		-- Current Blox Fruits encrypts RegisterHit through a RemoteEvent with an "Id" attribute.
-		encryptedRegisterHit(primaryPart, hits)
-		if netAttack and netHit then
-			local hitId = farmState.hitId
-			local canCapture = hookmetamethod and getnamecallmethod and checkcaller and newcclosure
-			if not hitId and not canCapture then
-				hitId = HIT_DATA
-			end
-			farmState.combo = (farmState.combo % 4) + 1
+		if variant == 1 and netAttack and netHit then
+			-- BanHub style: primary hit part + compact list of other mobs
+			pcall(function()
+				netAttack:FireServer(0.4)
+				netHit:FireServer(primaryPart, compactOthers)
+			end)
+		elseif variant == 2 and netAttack and netHit then
+			-- Q-style: primary Head + HumanoidRootPart table for every target
+			pcall(function()
+				netAttack:FireServer(0)
+				netHit:FireServer(primaryHead or primaryPart, hrpTable)
+			end)
+		elseif variant == 3 and netAttack and netHit then
+			-- Kaitun style: all body parts + session id
 			pcall(function()
 				netAttack:FireServer()
-			end)
-			pcall(function()
-				netHit:FireServer(primaryPart, hits, {}, hitId)
+				netHit:FireServer(primaryHead or primaryPart, allParts, {}, hitId)
 			end)
 			if hitId then
-				-- Per-target fallback with the real hitId (BF.lua style)
 				for _, t in ipairs(targets) do
 					local part = t.head or t.part
 					if part and part.Parent then
@@ -3960,6 +4012,9 @@ local function performFastAttack(char, targets, radius)
 					end
 				end
 			end
+		else
+			-- Encrypted RegisterHit through the RemoteEvent with an Id attribute
+			encryptedRegisterHit(primaryHead or primaryPart, allParts)
 		end
 	end
 	local leftClick = tool and tool:FindFirstChild("LeftClickRemote")
