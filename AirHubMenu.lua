@@ -1,6 +1,6 @@
 --!nonstrict
 --[[
-	Sanny Project — Blox Fruits Farm + UI build
+	Sanny hook — Blox Fruits Farm + UI build
 	Owner: sahabartosh07-cpu
 	Co-owner: jonnypups
 
@@ -11,7 +11,7 @@
 	previews and contain no gameplay logic.
 
 	Toggle menu: PageUp
-	Unload:      getgenv().SannyProject.Destroy()
+	Unload:      getgenv().SannyHook.Destroy()
 ]]
 
 local Players = game:GetService("Players")
@@ -31,7 +31,7 @@ end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VERSION = "2027.01.03-sanny"
+local VERSION = "2027.01.04-hook"
 
 --// Environment
 
@@ -45,44 +45,46 @@ do
 	end
 end
 
-if type(env.SannyProject) == "table" and type(env.SannyProject.Destroy) == "function" then
+if type(env.SannyHook) == "table" and type(env.SannyHook.Destroy) == "function" then
+	pcall(env.SannyHook.Destroy)
+elseif type(env.SannyProject) == "table" and type(env.SannyProject.Destroy) == "function" then
 	pcall(env.SannyProject.Destroy)
 elseif type(env.AirHubUI) == "table" and type(env.AirHubUI.Destroy) == "function" then
 	pcall(env.AirHubUI.Destroy)
 end
 
-print("[SannyProject] build " .. VERSION .. " loaded (Blox Fruits Farm)")
+print("[SannyHook] build " .. VERSION .. " loaded (Blox Fruits Farm)")
 
---// Theme (violet / black industrial)
+--// Theme (violet / graphite — high contrast so nothing looks black)
 
 local Theme = {
-	Black = Color3.fromRGB(4, 4, 7),
-	Window = Color3.fromRGB(9, 8, 14),
-	WindowTop = Color3.fromRGB(20, 16, 34),
-	Panel = Color3.fromRGB(17, 15, 26),
-	PanelAlt = Color3.fromRGB(25, 21, 38),
-	HeaderA = Color3.fromRGB(34, 24, 58),
-	HeaderB = Color3.fromRGB(13, 11, 21),
-	Element = Color3.fromRGB(13, 12, 20),
-	ElementHover = Color3.fromRGB(32, 26, 50),
-	PopupBg = Color3.fromRGB(22, 19, 34),
+	Black = Color3.fromRGB(12, 11, 20),
+	Window = Color3.fromRGB(20, 17, 34),
+	WindowTop = Color3.fromRGB(34, 27, 60),
+	Panel = Color3.fromRGB(28, 24, 46),
+	PanelAlt = Color3.fromRGB(38, 32, 60),
+	HeaderA = Color3.fromRGB(52, 36, 92),
+	HeaderB = Color3.fromRGB(24, 20, 40),
+	Element = Color3.fromRGB(22, 19, 36),
+	ElementHover = Color3.fromRGB(46, 36, 74),
+	PopupBg = Color3.fromRGB(30, 26, 48),
 
-	Border = Color3.fromRGB(70, 52, 112),
-	BorderSoft = Color3.fromRGB(40, 33, 62),
+	Border = Color3.fromRGB(94, 70, 150),
+	BorderSoft = Color3.fromRGB(58, 48, 88),
 
-	Accent = Color3.fromRGB(148, 92, 255),
-	AccentBright = Color3.fromRGB(202, 178, 255),
-	AccentDim = Color3.fromRGB(92, 58, 176),
-	AccentDark = Color3.fromRGB(46, 30, 88),
-	Glow = Color3.fromRGB(120, 70, 255),
+	Accent = Color3.fromRGB(158, 104, 255),
+	AccentBright = Color3.fromRGB(214, 194, 255),
+	AccentDim = Color3.fromRGB(108, 72, 196),
+	AccentDark = Color3.fromRGB(58, 38, 108),
+	Glow = Color3.fromRGB(134, 84, 255),
 
-	Text = Color3.fromRGB(242, 239, 252),
-	TextSoft = Color3.fromRGB(190, 184, 212),
-	TextDim = Color3.fromRGB(120, 114, 146),
-	TextMuted = Color3.fromRGB(82, 78, 104),
+	Text = Color3.fromRGB(246, 243, 255),
+	TextSoft = Color3.fromRGB(204, 198, 226),
+	TextDim = Color3.fromRGB(146, 138, 174),
+	TextMuted = Color3.fromRGB(106, 98, 134),
 
 	White = Color3.fromRGB(255, 255, 255),
-	Danger = Color3.fromRGB(255, 72, 104),
+	Danger = Color3.fromRGB(255, 82, 112),
 }
 
 --// Layout
@@ -180,7 +182,7 @@ local setVisible
 
 --// Config persistence (UI settings only; needs executor file API)
 
-local CONFIG_FILE = "SannyProject_config.txt"
+local CONFIG_FILE = "SannyHook_config.txt"
 local hasFileApi = (type(writefile) == "function" and type(readfile) == "function")
 
 local function isColorValue(v)
@@ -298,7 +300,7 @@ end
 --// ScreenGui
 
 local gui = create("ScreenGui", {
-	Name = "SannyProjectUI",
+	Name = "SannyHookUI",
 	IgnoreGuiInset = true,
 	ResetOnSpawn = false,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -1566,6 +1568,32 @@ local MENU = {
 		},
 	},
 	{
+		id = "vision",
+		title = "Super Vision",
+		group = "Vision",
+		columns = {
+			{
+				{ title = "Super Vision", controls = {
+					Toggle("vision.players", "ESP Players", false),
+					Toggle("vision.mobs", "ESP Mobs (Quest)", false),
+					Toggle("vision.boxes", "Show Boxes", true),
+					Toggle("vision.names", "Show Names", true),
+					Toggle("vision.distance", "Show Distance", true),
+					Toggle("vision.health", "Show Health", true),
+					Toggle("vision.tracers", "Show Tracers", false),
+				} },
+			},
+			{
+				{ title = "Appearance", controls = {
+					Slider("vision.maxDistance", "Max Distance", 100, 5000, 1500, 0),
+					ColorPicker("vision.playerColor", "Player Color", 255, 90, 130),
+					ColorPicker("vision.mobColor", "Mob Color", 190, 120, 255),
+					Note("Super Vision is client-side ESP. Mobs means the NPCs needed for your current quest."),
+				} },
+			},
+		},
+	},
+	{
 		id = "teleport",
 		title = "Teleport",
 		group = "Travel",
@@ -1577,18 +1605,20 @@ local MENU = {
 		group = "Custom",
 		columns = {
 			{
-				{ title = "Tung Tung Tung Sahur", controls = {
-					Button("custom.tungMorph", "Tung Morph", "tung_morph"),
-					Button("custom.tungRemove", "Remove Morph", "tung_unmorph"),
-					Textbox("custom.tungSoundId", "Tung Sound ID", "102954171955897"),
-					Slider("custom.tungVolume", "Tung Volume", 0.1, 5, 2, 1),
-					Note("Plays the Tung Tung Tung Sahur sound when you morph."),
+				{ title = "Morph Characters", controls = {
+					Button("custom.tungMorph", "Tung Tung Tung Sahur Morph", "tung_morph"),
+					Button("custom.tralaleroMorph", "Tralalero Tralala Morph", "tralalero_morph"),
+					Button("custom.bombardiroMorph", "Bombardiro Crocodilo Morph", "bombardiro_morph"),
+					Button("custom.removeMorph", "Remove Morph", "tung_unmorph"),
+					Note("Each morph plays its own sound for a few seconds."),
 				} },
 			},
 			{
-				{ title = "About", controls = {
-					Note("Tung Morph is a client-side visual morph: it builds a wooden Tung Tung Sahur model around your character."),
-					Note("Other players still see your normal avatar. Click Remove Morph to restore your character."),
+				{ title = "Settings & Info", controls = {
+					Textbox("custom.tungSoundId", "Tung Sound ID", "102954171955897"),
+					Slider("custom.tungVolume", "Morph Volume", 0.1, 5, 2, 1),
+					Note("Client-side visual morphs. Other players still see your normal avatar."),
+					Note("Click any morph button to transform; click Remove Morph to restore your character."),
 				} },
 			},
 		},
@@ -2102,7 +2132,7 @@ makeLabel(logo, "S", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), {
 	TextColor3 = Theme.Black,
 	ZIndex = 5,
 })
-makeLabel(header, "SANNY PROJECT", UDim2.fromOffset(68, 10), UDim2.fromOffset(330, 28), {
+makeLabel(header, "SANNY HOOK", UDim2.fromOffset(68, 10), UDim2.fromOffset(330, 28), {
 	Font = Enum.Font.GothamBlack,
 	TextSize = 22,
 	TextColor3 = Theme.White,
@@ -2241,16 +2271,16 @@ makeLabel(sidebar, "// NAVIGATION", UDim2.fromOffset(18, 16), UDim2.fromOffset(1
 	ZIndex = 5,
 })
 
-local tabY = 36
+local tabY = 32
 local lastGroup = nil
 for index, tab in ipairs(MENU) do
 	if tab.group ~= lastGroup then
-		makeLabel(sidebar, string.upper(tab.group), UDim2.fromOffset(18, tabY + 5), UDim2.fromOffset(160, 12), {
+		makeLabel(sidebar, string.upper(tab.group), UDim2.fromOffset(18, tabY + 4), UDim2.fromOffset(160, 12), {
 			TextSize = 9,
 			TextColor3 = Theme.TextMuted,
 			ZIndex = 5,
 		})
-		tabY = tabY + 18
+		tabY = tabY + 16
 		lastGroup = tab.group
 	end
 
@@ -2262,7 +2292,7 @@ for index, tab in ipairs(MENU) do
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(10, tabY),
-		Size = UDim2.new(0, SIDE_W - 20, 0, 34),
+		Size = UDim2.new(0, SIDE_W - 20, 0, 30),
 		ZIndex = 5,
 		Parent = sidebar,
 	})
@@ -2271,21 +2301,21 @@ for index, tab in ipairs(MENU) do
 	local ind = create("Frame", {
 		BackgroundColor3 = Theme.AccentBright,
 		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(0, 7),
-		Size = UDim2.fromOffset(3, 20),
+		Position = UDim2.fromOffset(0, 6),
+		Size = UDim2.fromOffset(3, 18),
 		Visible = false,
 		ZIndex = 7,
 		Parent = btn,
 	})
 	corner(ind, 2)
-	local num = makeLabel(btn, string.format("%02d", index), UDim2.fromOffset(12, 0), UDim2.fromOffset(24, 34), {
+	local num = makeLabel(btn, string.format("%02d", index), UDim2.fromOffset(12, 0), UDim2.fromOffset(24, 30), {
 		TextSize = 10,
 		Font = Enum.Font.RobotoMono,
 		TextColor3 = Theme.TextMuted,
 		ZIndex = 6,
 	})
 	local lbl = makeLabel(btn, tab.title, UDim2.fromOffset(42, 0), UDim2.new(1, -50, 1, 0), {
-		TextSize = 13,
+		TextSize = 12,
 		Font = Enum.Font.GothamSemibold,
 		TextColor3 = Theme.TextSoft,
 		ZIndex = 6,
@@ -2310,7 +2340,7 @@ for index, tab in ipairs(MENU) do
 		selectTab(tab.id)
 	end)
 
-	tabY = tabY + 36
+	tabY = tabY + 32
 end
 
 -- Sidebar footer
@@ -2322,7 +2352,7 @@ create("Frame", {
 	ZIndex = 5,
 	Parent = sidebar,
 })
-makeLabel(sidebar, "SANNY PROJECT", UDim2.new(0, 18, 1, -90), UDim2.new(1, -36, 0, 14), {
+makeLabel(sidebar, "SANNY HOOK", UDim2.new(0, 18, 1, -90), UDim2.new(1, -36, 0, 14), {
 	TextSize = 11,
 	Font = Enum.Font.GothamBold,
 	TextColor3 = Theme.Text,
@@ -2483,7 +2513,7 @@ end
 
 Actions.copy = function()
 	if type(setclipboard) == "function" then
-		pcall(setclipboard, "https://github.com/sahabartosh07-cpu/AirHubMenu")
+		pcall(setclipboard, "https://github.com/sahabartosh07-cpu/Sanny-Hook-Project-BLOXFRUITS")
 	end
 end
 
@@ -2581,7 +2611,7 @@ end)
 
 --// Cursor keeper (menu usability only)
 
-RunService:BindToRenderStep("SannyProject_Cursor", Enum.RenderPriority.Last.Value, function()
+RunService:BindToRenderStep("SannyHook_Cursor", Enum.RenderPriority.Last.Value, function()
 	if visible and forceCursor then
 		if not UserInputService.MouseIconEnabled then
 			UserInputService.MouseIconEnabled = true
@@ -2618,6 +2648,8 @@ local farmState = {
 	autoFlySpeed = 120,
 	chestCollected = {},
 	chestTarget = nil,
+	chestPatrolIndex = 0,
+	chestPatrolGoal = nil,
 	fruitTries = {},
 	fruitSkip = {},
 	fruitFirstSeen = {},
@@ -2636,6 +2668,15 @@ local farmState = {
 	ultimaTarget = nil,
 	ultimaAnchor = nil,
 	ultimaQuestKey = nil,
+	ultimaPhase = "idle",
+	ultimaKills = 0,
+	ultimaReq = 8,
+	ultimaAlive = {},
+	ultimaMob = nil,
+	ultimaDesired = nil,
+	ultimaInvokeAt = 0,
+	ultimaWaitUntil = 0,
+	ultimaLastStart = 0,
 	lastWarn = 0,
 	lastStatus = 0,
 	sirenToken = 0,
@@ -2695,7 +2736,7 @@ local function farmWarn(err)
 	local now = os.clock()
 	if now - farmState.lastWarn > 5 then
 		farmState.lastWarn = now
-		warn("[SannyFarm] " .. tostring(err))
+		warn("[SannyHook] " .. tostring(err))
 	end
 end
 
@@ -3359,11 +3400,11 @@ local function isChestName(name)
 	if type(name) ~= "string" then
 		return false
 	end
-	return name:match("^Chest%d*$") ~= nil
-		or name:match("Chest$") ~= nil
-		or name == "SilverChest"
-		or name == "GoldChest"
-		or name == "LegendaryChest"
+	local lower = string.lower(name)
+	if string.find(lower, "spawn", 1, true) then
+		return false
+	end
+	return string.find(lower, "chest", 1, true) ~= nil
 end
 
 local function getInstPos(inst, part)
@@ -3415,16 +3456,18 @@ local function getChestTargets()
 		end
 	end
 	scan(workspace)
-	for _, folderName in ipairs({ "Chests", "ChestModels" }) do
+	for _, folderName in ipairs({ "Chests", "ChestModels", "Chest", "ChestFolder" }) do
 		local folder = workspace:FindFirstChild(folderName)
 		if folder then
 			scan(folder)
 		end
 	end
 	pcall(function()
-		for _, inst in ipairs(CollectionService:GetTagged("_ChestTagged")) do
-			if inst:IsA("BasePart") or inst:IsA("Model") then
-				addInst(inst)
+		for _, tag in ipairs({ "_ChestTagged", "Chest", "Chests" }) do
+			for _, inst in ipairs(CollectionService:GetTagged(tag)) do
+				if inst:IsA("BasePart") or inst:IsA("Model") then
+					addInst(inst)
+				end
 			end
 		end
 	end)
@@ -3465,8 +3508,32 @@ local function handleAutoChest(now, hrp)
 		farmState.chestTarget = target
 	end
 	if not target then
-		return false
+		-- Endless patrol: keep flying between islands so chests keep loading and respawning.
+		local sea = getCurrentSea()
+		local seaIslands = {}
+		for _, island in ipairs(ISLANDS) do
+			if island.sea == sea then
+				seaIslands[#seaIslands + 1] = island
+			end
+		end
+		if #seaIslands == 0 then
+			return false
+		end
+		local speed = farmState.autoFlySpeed or 120
+		if not farmState.chestPatrolGoal then
+			farmState.chestPatrolIndex = (farmState.chestPatrolIndex % #seaIslands) + 1
+			local island = seaIslands[farmState.chestPatrolIndex]
+			farmState.chestPatrolGoal = island.pos + Vector3.new(0, 25, 0)
+			farmState.statusTarget = "Patrol: " .. island.name
+		end
+		local arrived = travelTo(farmState.chestPatrolGoal, speed, 12)
+		farmState.statusPhase = "Auto Chest patrolling"
+		if arrived then
+			farmState.chestPatrolGoal = nil
+		end
+		return true
 	end
+	farmState.chestPatrolGoal = nil
 	if now < farmState.travelAt then
 		return true
 	end
@@ -3848,6 +3915,17 @@ local function updateKillAura(now, char, hrp)
 	performFastAttack(char, targets, radius)
 end
 
+local function getRequiredKills()
+	local title = getQuestTitleText() or ""
+	if type(title) == "string" and title ~= "" then
+		local n = tonumber(string.match(title, "[Dd]efeat%s+(%d+)")) or tonumber(string.match(title, "(%d+)%s*[Mm]obs?"))
+		if n and n > 0 and n < 100 then
+			return n
+		end
+	end
+	return 8
+end
+
 local function handleUltima(now, char, hrp)
 	ensureCombat()
 	local speed = farmState.autoFlySpeed or 120
@@ -3855,34 +3933,141 @@ local function handleUltima(now, char, hrp)
 	local radius = math.clamp(tonumber(State["farm.ultimaRadius"]) or 600, 100, 5000)
 	local attackDelay = math.clamp(tonumber(State["farm.ultimaAttackDelay"]) or 80, 30, 1000) / 1000
 
-	if handleAutoQuest(now, hrp) then
+	local active = detectActiveQuest()
+	local questVisible = isQuestVisible()
+	local desired = getDesiredQuest()
+	if not desired then
 		return
 	end
-	local active = detectActiveQuest() or getDesiredQuest()
-	if not active then
+
+	-- State: starting a quest (fly -> invoke -> wait for quest)
+	if farmState.ultimaPhase == "fly_npc" or farmState.ultimaPhase == "invoke" or farmState.ultimaPhase == "wait_quest" then
+		local q = farmState.ultimaDesired or desired
+		if farmState.ultimaPhase == "fly_npc" then
+			local goal = Vector3.new(q.x, q.y + 3, q.z)
+			local arrived = travelTo(goal, speed, 8)
+			farmState.statusPhase = "ULTIMA flying to quest NPC"
+			farmState.statusTarget = q.mob .. " NPC"
+			if arrived then
+				farmState.ultimaPhase = "invoke"
+				farmState.ultimaInvokeAt = now + 0.2
+			end
+			return
+		elseif farmState.ultimaPhase == "invoke" then
+			if now < farmState.ultimaInvokeAt then
+				return
+			end
+			local commF = getCommF()
+			if commF then
+				farmState.ultimaLastStart = now
+				farmState.statusPhase = "ULTIMA starting quest " .. q.label
+				pcall(function()
+					commF:InvokeServer("StartQuest", q.id, q.tier)
+				end)
+			end
+			farmState.ultimaPhase = "wait_quest"
+			farmState.ultimaWaitUntil = now + 1.0
+			return
+		elseif farmState.ultimaPhase == "wait_quest" then
+			if now < farmState.ultimaWaitUntil then
+				return
+			end
+			local newActive = detectActiveQuest()
+			if newActive or isQuestVisible() then
+				farmState.ultimaPhase = "farm"
+				farmState.ultimaQuestKey = newActive and newActive.label or q.label
+				farmState.ultimaMob = newActive and newActive.mob or q.mob
+				farmState.ultimaKills = 0
+				farmState.ultimaAlive = {}
+				farmState.ultimaReq = getRequiredKills()
+				farmState.ultimaTarget = nil
+				farmState.ultimaAnchor = nil
+				farmState.statusPhase = "ULTIMA farming " .. tostring(farmState.ultimaMob)
+			elseif now - farmState.ultimaLastStart > 2.5 then
+				farmState.ultimaPhase = "fly_npc"
+			end
+			return
+		end
+	end
+
+	-- State: quest finished, wait briefly for the UI to hide, then take the next quest
+	if farmState.ultimaPhase == "wait_complete" then
+		if not isQuestVisible() or now >= farmState.ultimaWaitUntil then
+			farmState.ultimaPhase = "fly_npc"
+			farmState.ultimaDesired = getDesiredQuest()
+			farmState.ultimaKills = 0
+			farmState.ultimaAlive = {}
+			farmState.ultimaTarget = nil
+			farmState.ultimaAnchor = nil
+			farmState.ultimaQuestKey = nil
+		end
 		return
 	end
-	farmState.statusQuest = active.label
-	if farmState.ultimaQuestKey ~= active.label then
-		farmState.ultimaQuestKey = active.label
+
+	-- No active quest: start the next one
+	if not questVisible then
+		farmState.ultimaPhase = "fly_npc"
+		farmState.ultimaDesired = desired
+		farmState.ultimaKills = 0
+		farmState.ultimaAlive = {}
 		farmState.ultimaTarget = nil
 		farmState.ultimaAnchor = nil
+		farmState.ultimaQuestKey = nil
+		return
 	end
-	local mobs = getAliveQuestMobs(active.mob)
+
+	-- Active quest: sync mob name and kill counter
+	local mobName = active and active.mob or farmState.ultimaMob or desired.mob
+	local questLabel = active and active.label or farmState.ultimaQuestKey or desired.label
+	if farmState.ultimaQuestKey ~= questLabel then
+		farmState.ultimaQuestKey = questLabel
+		farmState.ultimaMob = mobName
+		farmState.ultimaKills = 0
+		farmState.ultimaAlive = {}
+		farmState.ultimaTarget = nil
+		farmState.ultimaAnchor = nil
+		farmState.ultimaReq = getRequiredKills()
+		farmState.ultimaPhase = "farm"
+	end
+	farmState.ultimaMob = mobName
+	farmState.statusQuest = questLabel
+
+	local mobs = getAliveQuestMobs(mobName)
 	farmState.statusMobs = #mobs
+
+	local currentSet = {}
+	for _, model in ipairs(mobs) do
+		currentSet[model] = true
+	end
+	for model in pairs(farmState.ultimaAlive) do
+		if not currentSet[model] then
+			farmState.ultimaKills = farmState.ultimaKills + 1
+		end
+	end
+	farmState.ultimaAlive = currentSet
+
+	local req = farmState.ultimaReq or 8
+	if farmState.ultimaKills >= req then
+		farmState.ultimaPhase = "wait_complete"
+		farmState.ultimaWaitUntil = now + 1.5
+		farmState.statusPhase = string.format("ULTIMA quest complete %d/%d", farmState.ultimaKills, req)
+		return
+	end
+
 	if #mobs == 0 then
 		farmState.ultimaTarget = nil
 		farmState.ultimaAnchor = nil
-		local spawn = getMobSpawn(active.mob)
+		local spawn = getMobSpawn(mobName)
 		local goal
 		if spawn then
 			goal = spawn.Position + Vector3.new(0, height, 0)
-			farmState.statusTarget = "Spawn: " .. active.mob
-			farmState.statusPhase = "flying to spawn"
+			farmState.statusTarget = "Spawn: " .. mobName
+			farmState.statusPhase = "ULTIMA flying to spawn"
 		else
-			goal = Vector3.new(active.x, active.y + height, active.z)
-			farmState.statusTarget = "Quest area: " .. active.mob
-			farmState.statusPhase = "waiting for mobs"
+			local qref = active or desired
+			goal = Vector3.new(qref.x, qref.y + height, qref.z)
+			farmState.statusTarget = "Quest area: " .. mobName
+			farmState.statusPhase = "ULTIMA waiting for mobs"
 		end
 		travelTo(goal, speed, 8)
 		return
@@ -3931,7 +4116,7 @@ local function handleUltima(now, char, hrp)
 	local hoverPos = anchor + Vector3.new(0, height, 0)
 	local arrived = travelTo(hoverPos, speed, 6)
 	farmState.statusTarget = target.Name .. (arrived and " (hover)" or " (flying)")
-	farmState.statusPhase = arrived and "hovering & attacking" or "flying to mobs"
+	farmState.statusPhase = string.format("ULTIMA farm %d/%d // %s", farmState.ultimaKills, req, arrived and "attacking" or "flying")
 
 	if now >= farmState.auraPullNext then
 		farmState.auraPullNext = now + 0.1
@@ -3942,7 +4127,7 @@ local function handleUltima(now, char, hrp)
 
 	if arrived and now >= farmState.auraNext then
 		farmState.auraNext = now + attackDelay
-		local attackTargets = getEnemiesInRadius(anchor, math.min(radius, 200))
+		local attackTargets = getEnemiesInRadius(anchor, math.min(radius, 250))
 		if #attackTargets == 0 then
 			attackTargets = getEnemiesInRadius(anchor, radius)
 		end
@@ -4042,12 +4227,22 @@ local function farmTick()
 		farmState.ultimaWasOn = ultimaOn
 		if ultimaOn then
 			playBliss()
+			farmState.ultimaPhase = "idle"
+			farmState.ultimaKills = 0
+			farmState.ultimaAlive = {}
+			farmState.ultimaTarget = nil
+			farmState.ultimaAnchor = nil
+			farmState.ultimaQuestKey = nil
 			farmState.statusPhase = "ULTIMA starting"
 		else
 			stopBliss()
 			cancelFly()
+			farmState.ultimaPhase = "idle"
+			farmState.ultimaKills = 0
+			farmState.ultimaAlive = {}
 			farmState.ultimaTarget = nil
 			farmState.ultimaAnchor = nil
+			farmState.ultimaQuestKey = nil
 			farmState.statusPhase = "idle"
 		end
 	end
@@ -4171,7 +4366,275 @@ task.spawn(function()
 	pcall(setNoclip, false)
 end)
 
+--// Super Vision (ESP Players + Quest Mobs)
+
+local espEntries = {}
+local espLastUpdate = 0
+local hasDrawing = false
+pcall(function()
+	if Drawing and type(Drawing.new) == "function" then
+		hasDrawing = true
+	end
+end)
+
+local function destroyEspEntry(entry)
+	if entry.highlight then
+		pcall(function()
+			entry.highlight:Destroy()
+		end)
+	end
+	if entry.textGui then
+		pcall(function()
+			entry.textGui:Destroy()
+		end)
+	end
+	if entry.boxGui then
+		pcall(function()
+			entry.boxGui:Destroy()
+		end)
+	end
+	if entry.tracer then
+		pcall(function()
+			entry.tracer:Remove()
+		end)
+	end
+end
+
+local function createEspEntry(model, part, color, isPlayer)
+	local entry = { model = model, part = part, color = color, isPlayer = isPlayer }
+	pcall(function()
+		local h = Instance.new("Highlight")
+		h.Name = "SannyESP"
+		h.Adornee = model
+		h.FillColor = color
+		h.FillTransparency = 0.72
+		h.OutlineColor = color
+		h.OutlineSize = 2
+		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		h.Parent = model
+		entry.highlight = h
+	end)
+
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "SannyESPText"
+	gui.AlwaysOnTop = true
+	gui.Adornee = part
+	gui.Size = UDim2.fromOffset(240, 46)
+	gui.StudsOffset = Vector3.new(0, 3, 0)
+	gui.MaxDistance = 100000
+	gui.Parent = part
+	local label = Instance.new("TextLabel")
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamBold
+	label.TextSize = 13
+	label.TextColor3 = color
+	label.TextStrokeColor3 = Color3.new(0, 0, 0)
+	label.TextStrokeTransparency = 0
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextWrapped = true
+	label.Parent = gui
+	entry.textGui = gui
+	entry.textLabel = label
+
+	local boxGui = Instance.new("BillboardGui")
+	boxGui.Name = "SannyESPBox"
+	boxGui.AlwaysOnTop = true
+	boxGui.Adornee = part
+	boxGui.Size = UDim2.fromOffset(64, 86)
+	boxGui.MaxDistance = 100000
+	boxGui.Parent = part
+	local box = Instance.new("Frame")
+	box.BackgroundTransparency = 1
+	box.Size = UDim2.fromScale(1, 1)
+	box.Parent = boxGui
+	local boxStroke = Instance.new("UIStroke")
+	boxStroke.Color = color
+	boxStroke.Thickness = 1.5
+	boxStroke.Transparency = 0.1
+	boxStroke.Parent = box
+	entry.boxGui = boxGui
+	entry.boxStroke = boxStroke
+
+	if hasDrawing then
+		local ok, line = pcall(function()
+			return Drawing.new("Line")
+		end)
+		if ok and line then
+			line.Color = color
+			line.Thickness = 1.5
+			line.Transparency = 0.25
+			line.Visible = false
+			entry.tracer = line
+		end
+	end
+	return entry
+end
+
+local function updateSuperVision(now)
+	if now - espLastUpdate < 0.1 then
+		return
+	end
+	espLastUpdate = now
+	local showPlayers = State["vision.players"] == true
+	local showMobs = State["vision.mobs"] == true
+	local maxDist = tonumber(State["vision.maxDistance"]) or 1500
+	local char, hrp = getCharacter()
+	local cam = workspace.CurrentCamera
+	if not showPlayers and not showMobs then
+		for model, entry in pairs(espEntries) do
+			destroyEspEntry(entry)
+			espEntries[model] = nil
+		end
+		return
+	end
+	if not char or not hrp or not cam then
+		for model, entry in pairs(espEntries) do
+			destroyEspEntry(entry)
+			espEntries[model] = nil
+		end
+		return
+	end
+
+	local playerColor = State["vision.playerColor"]
+	if typeof(playerColor) ~= "Color3" then
+		playerColor = Color3.fromRGB(255, 90, 130)
+	end
+	local mobColor = State["vision.mobColor"]
+	if typeof(mobColor) ~= "Color3" then
+		mobColor = Color3.fromRGB(190, 120, 255)
+	end
+
+	local targets = {}
+	if showPlayers then
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= LocalPlayer and plr.Character then
+				local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+				local part = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character.PrimaryPart
+				if hum and hum.Health > 0 and part then
+					local dist = (part.Position - hrp.Position).Magnitude
+					if dist <= maxDist then
+						targets[plr.Character] = {
+							model = plr.Character,
+							part = part,
+							hum = hum,
+							color = playerColor,
+							name = plr.DisplayName or plr.Name,
+							dist = dist,
+							isPlayer = true,
+						}
+					end
+				end
+			end
+		end
+	end
+	if showMobs then
+		local active = detectActiveQuest()
+		local mobName = active and active.mob
+		if not mobName and State["farm.autoQuest"] == true then
+			local desired = getDesiredQuest()
+			mobName = desired and desired.mob
+		end
+		if mobName then
+			local enemies = workspace:FindFirstChild("Enemies")
+			if enemies then
+				for _, model in ipairs(enemies:GetChildren()) do
+					if model:IsA("Model") and string.lower(model.Name) == string.lower(mobName) then
+						local hum = model:FindFirstChildOfClass("Humanoid")
+						local part = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+						if hum and hum.Health > 0 and part then
+							local dist = (part.Position - hrp.Position).Magnitude
+							if dist <= maxDist then
+								targets[model] = {
+									model = model,
+									part = part,
+									hum = hum,
+									color = mobColor,
+									name = model.Name,
+									dist = dist,
+									isPlayer = false,
+								}
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	for model, entry in pairs(espEntries) do
+		if not targets[model] then
+			destroyEspEntry(entry)
+			espEntries[model] = nil
+		end
+	end
+
+	for model, t in pairs(targets) do
+		local entry = espEntries[model]
+		if not entry or entry.part ~= t.part or not entry.textGui or not entry.textGui.Parent then
+			if entry then
+				destroyEspEntry(entry)
+			end
+			entry = createEspEntry(t.model, t.part, t.color, t.isPlayer)
+			espEntries[model] = entry
+		end
+		if entry.highlight then
+			pcall(function()
+				entry.highlight.FillColor = t.color
+				entry.highlight.OutlineColor = t.color
+			end)
+		end
+		if entry.textLabel then
+			local lines = {}
+			if State["vision.names"] ~= false then
+				table.insert(lines, tostring(t.name))
+			end
+			if State["vision.distance"] ~= false then
+				table.insert(lines, tostring(math.floor(t.dist + 0.5)) .. "m")
+			end
+			if State["vision.health"] ~= false and t.hum then
+				table.insert(lines, string.format("HP %d/%d", math.floor(t.hum.Health), math.floor(t.hum.MaxHealth)))
+			end
+			entry.textLabel.Text = table.concat(lines, "  |  ")
+			entry.textLabel.TextColor3 = t.color
+		end
+		if entry.boxGui then
+			entry.boxGui.Enabled = State["vision.boxes"] ~= false
+		end
+		if entry.boxStroke then
+			entry.boxStroke.Color = t.color
+		end
+		if entry.tracer then
+			if State["vision.tracers"] == true then
+				local screen, onScreen = cam:WorldToViewportPoint(t.part.Position)
+				if onScreen and screen.Z > 0 then
+					local vp = cam.ViewportSize
+					entry.tracer.From = Vector2.new(vp.X * 0.5, vp.Y)
+					entry.tracer.To = Vector2.new(screen.X, screen.Y)
+					entry.tracer.Color = t.color
+					entry.tracer.Visible = true
+				else
+					entry.tracer.Visible = false
+				end
+			else
+				entry.tracer.Visible = false
+			end
+		end
+	end
+end
+
 --// Manual island flight + Tung Tung Tung Sahur morph
+
+task.spawn(function()
+	while not destroyed do
+		local ok, err = pcall(updateSuperVision, os.clock())
+		if not ok then
+			farmWarn(err)
+		end
+		task.wait(0.1)
+	end
+end)
 
 local function startManualTrip(pos)
 	cancelFly()
@@ -4194,16 +4657,16 @@ for i, island in ipairs(ISLANDS) do
 end
 Actions.tp_stop = stopManualTrip
 
-local tungState = {
-	active = false,
+local skinState = {
+	activeName = nil,
 	model = nil,
 	saved = {},
 	char = nil,
 	soundToken = 0,
 }
 
-local function stopTungSound()
-	tungState.soundToken = tungState.soundToken + 1
+local function stopSkinSound()
+	skinState.soundToken = skinState.soundToken + 1
 	if tungSound then
 		pcall(function()
 			tungSound:Stop()
@@ -4211,13 +4674,13 @@ local function stopTungSound()
 	end
 end
 
-local function playTungSound()
+local function playSkinSound(soundId)
 	if not tungSound then
 		return
 	end
-	tungState.soundToken = tungState.soundToken + 1
-	local token = tungState.soundToken
-	local raw = tostring(State["custom.tungSoundId"] or "")
+	skinState.soundToken = skinState.soundToken + 1
+	local token = skinState.soundToken
+	local raw = tostring(soundId or "")
 	local id = string.match(raw, "%d+") or "102954171955897"
 	tungSound.SoundId = "rbxassetid://" .. id
 	tungSound.Volume = tonumber(State["custom.tungVolume"]) or 2
@@ -4225,8 +4688,8 @@ local function playTungSound()
 	pcall(function()
 		tungSound:Play()
 	end)
-	task.delay(6, function()
-		if token == tungState.soundToken and tungSound then
+	task.delay(5, function()
+		if token == skinState.soundToken and tungSound then
 			pcall(function()
 				tungSound:Stop()
 			end)
@@ -4234,12 +4697,31 @@ local function playTungSound()
 	end)
 end
 
+local function clearSkinMorph()
+	if skinState.model then
+		pcall(function()
+			skinState.model:Destroy()
+		end)
+		skinState.model = nil
+	end
+	for part, transparency in pairs(skinState.saved) do
+		if part and part.Parent then
+			pcall(function()
+				part.Transparency = transparency
+			end)
+		end
+	end
+	skinState.saved = {}
+	skinState.activeName = nil
+	stopSkinSound()
+end
+
 local function addMorphPart(morphModel, hrp, name, size, offsetCF, color, material, shape)
 	local part = Instance.new("Part")
 	part.Name = name
 	part.Size = size
 	part.Color = color
-	part.Material = material or Enum.Material.Wood
+	part.Material = material or Enum.Material.SmoothPlastic
 	part.Anchored = false
 	part.CanCollide = false
 	part.Massless = true
@@ -4251,49 +4733,14 @@ local function addMorphPart(morphModel, hrp, name, size, offsetCF, color, materi
 	part.CFrame = hrp.CFrame * offsetCF
 	part.Parent = morphModel
 	local weld = Instance.new("WeldConstraint")
-	weld.Name = "TungWeld"
+	weld.Name = "SannySkinWeld"
 	weld.Part0 = hrp
 	weld.Part1 = part
 	weld.Parent = part
 	return part
 end
 
-local function morphTung()
-	local char, hrp = getCharacter()
-	if not char or not hrp then
-		return
-	end
-	if tungState.active and tungState.model and tungState.model.Parent then
-		playTungSound()
-		return
-	end
-	if tungState.model then
-		pcall(function()
-			tungState.model:Destroy()
-		end)
-		tungState.model = nil
-	end
-	tungState.saved = {}
-	tungState.char = char
-
-	local morphModel = Instance.new("Model")
-	morphModel.Name = "TungMorph"
-	morphModel.Parent = char
-	tungState.model = morphModel
-
-	for _, obj in ipairs(char:GetChildren()) do
-		if obj:IsA("BasePart") and obj ~= hrp then
-			tungState.saved[obj] = obj.Transparency
-			obj.Transparency = 1
-		elseif obj:IsA("Accessory") then
-			local handle = obj:FindFirstChild("Handle")
-			if handle and handle:IsA("BasePart") then
-				tungState.saved[handle] = handle.Transparency
-				handle.Transparency = 1
-			end
-		end
-	end
-
+local function buildTung(morphModel, hrp)
 	local wood = Color3.fromRGB(138, 92, 54)
 	local woodLight = Color3.fromRGB(168, 118, 74)
 	local woodDark = Color3.fromRGB(96, 62, 36)
@@ -4317,40 +4764,125 @@ local function morphTung()
 	addMorphPart(morphModel, hrp, "TungBrowL", Vector3.new(0.9, 0.18, 0.18), CFrame.new(-0.65, 4.3, -1.42), black, Enum.Material.SmoothPlastic)
 	addMorphPart(morphModel, hrp, "TungBrowR", Vector3.new(0.9, 0.18, 0.18), CFrame.new(0.65, 4.3, -1.42), black, Enum.Material.SmoothPlastic)
 	addMorphPart(morphModel, hrp, "TungBat", Vector3.new(5.2, 0.55, 0.55), CFrame.new(3.7, 1.8, -0.2) * CFrame.Angles(0, 0, math.rad(-28)), woodDark, Enum.Material.Wood, Enum.PartType.Cylinder)
-
-	tungState.active = true
-	playTungSound()
 end
 
-local function unmorphTung()
-	if tungState.model then
-		pcall(function()
-			tungState.model:Destroy()
-		end)
-		tungState.model = nil
+local function buildTralalero(morphModel, hrp)
+	local blue = Color3.fromRGB(30, 120, 220)
+	local blueDark = Color3.fromRGB(20, 80, 170)
+	local white = Color3.fromRGB(245, 248, 255)
+	local black = Color3.fromRGB(16, 16, 20)
+	local red = Color3.fromRGB(220, 50, 60)
+
+	addMorphPart(morphModel, hrp, "TralBody", Vector3.new(5.2, 2.8, 2.6), CFrame.new(0, 0.2, 0), blue, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "TralBelly", Vector3.new(4.6, 1.0, 2.2), CFrame.new(0, -0.7, -0.2), white, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "TralSnout", Vector3.new(2.4, 1.6, 2.0), CFrame.new(0, 0.1, -2.2), blue, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "TralMouth", Vector3.new(2.2, 0.2, 1.8), CFrame.new(0, -0.5, -2.25), black, Enum.Material.SmoothPlastic)
+	for i = -2, 2 do
+		addMorphPart(morphModel, hrp, "TralTooth" .. tostring(i + 3), Vector3.new(0.25, 0.35, 0.15), CFrame.new(i * 0.4, -0.2, -3.15), white, Enum.Material.SmoothPlastic)
 	end
-	for part, transparency in pairs(tungState.saved) do
-		if part and part.Parent then
-			pcall(function()
-				part.Transparency = transparency
-			end)
+	addMorphPart(morphModel, hrp, "TralEyeL", Vector3.new(0.7, 0.7, 0.4), CFrame.new(-1.0, 0.9, -1.45), white, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "TralEyeR", Vector3.new(0.7, 0.7, 0.4), CFrame.new(1.0, 0.9, -1.45), white, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "TralPupilL", Vector3.new(0.32, 0.32, 0.2), CFrame.new(-1.0, 0.9, -1.65), black, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "TralPupilR", Vector3.new(0.32, 0.32, 0.2), CFrame.new(1.0, 0.9, -1.65), black, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "TralFin", Vector3.new(0.4, 2.2, 2.0), CFrame.new(0, 2.2, 0.2) * CFrame.Angles(math.rad(25), 0, 0), blueDark, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "TralTail", Vector3.new(0.4, 2.0, 2.2), CFrame.new(0, 0.4, 2.6) * CFrame.Angles(math.rad(-20), 0, 0), blueDark, Enum.Material.SmoothPlastic)
+	for i, x in ipairs({ -1.7, 0, 1.7 }) do
+		addMorphPart(morphModel, hrp, "TralLeg" .. i, Vector3.new(0.9, 2.2, 0.9), CFrame.new(x, -1.6, 0), blue, Enum.Material.SmoothPlastic)
+		addMorphPart(morphModel, hrp, "TralShoe" .. i, Vector3.new(1.1, 0.6, 1.8), CFrame.new(x, -2.9, -0.4), white, Enum.Material.SmoothPlastic)
+		addMorphPart(morphModel, hrp, "TralSole" .. i, Vector3.new(1.15, 0.2, 1.85), CFrame.new(x, -3.2, -0.4), red, Enum.Material.SmoothPlastic)
+	end
+	addMorphPart(morphModel, hrp, "TralArmL", Vector3.new(0.7, 2.4, 1.4), CFrame.new(-2.8, 0.1, 0) * CFrame.Angles(0, 0, math.rad(-25)), blueDark, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "TralArmR", Vector3.new(0.7, 2.4, 1.4), CFrame.new(2.8, 0.1, 0) * CFrame.Angles(0, 0, math.rad(25)), blueDark, Enum.Material.SmoothPlastic)
+end
+
+local function buildBombardiro(morphModel, hrp)
+	local green = Color3.fromRGB(70, 150, 70)
+	local darkGreen = Color3.fromRGB(45, 105, 50)
+	local lightGreen = Color3.fromRGB(150, 190, 100)
+	local white = Color3.fromRGB(245, 248, 240)
+	local black = Color3.fromRGB(16, 18, 16)
+	local gray = Color3.fromRGB(120, 124, 130)
+	local metal = Color3.fromRGB(170, 175, 185)
+
+	addMorphPart(morphModel, hrp, "BombBody", Vector3.new(5.4, 2.8, 2.8), CFrame.new(0, 0.2, 0), green, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "BombBelly", Vector3.new(4.8, 1.0, 2.2), CFrame.new(0, -0.8, 0), lightGreen, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "BombSnout", Vector3.new(2.4, 1.3, 3.0), CFrame.new(0, 0.0, -2.8), green, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "BombMouth", Vector3.new(2.3, 0.2, 2.8), CFrame.new(0, -0.55, -2.8), black, Enum.Material.SmoothPlastic)
+	for i = -2, 2 do
+		addMorphPart(morphModel, hrp, "BombTooth" .. tostring(i + 3), Vector3.new(0.25, 0.4, 0.16), CFrame.new(i * 0.42, -0.25, -4.2), white, Enum.Material.SmoothPlastic)
+	end
+	addMorphPart(morphModel, hrp, "BombEyeL", Vector3.new(0.8, 0.8, 0.5), CFrame.new(-0.9, 1.3, -1.0), white, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "BombEyeR", Vector3.new(0.8, 0.8, 0.5), CFrame.new(0.9, 1.3, -1.0), white, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "BombPupilL", Vector3.new(0.35, 0.35, 0.25), CFrame.new(-0.9, 1.3, -1.3), black, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "BombPupilR", Vector3.new(0.35, 0.35, 0.25), CFrame.new(0.9, 1.3, -1.3), black, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "BombWingL", Vector3.new(4.2, 0.35, 3.4), CFrame.new(-4.2, 0.6, 0.4) * CFrame.Angles(0, 0, math.rad(8)), darkGreen, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "BombWingR", Vector3.new(4.2, 0.35, 3.4), CFrame.new(4.2, 0.6, 0.4) * CFrame.Angles(0, 0, math.rad(-8)), darkGreen, Enum.Material.SmoothPlastic)
+	for i, x in ipairs({ -4.8, 4.8 }) do
+		addMorphPart(morphModel, hrp, "BombEngine" .. i, Vector3.new(1.0, 1.0, 2.0), CFrame.new(x, 0.2, -0.8), gray, Enum.Material.Metal)
+		addMorphPart(morphModel, hrp, "BombProp" .. i, Vector3.new(0.15, 2.4, 0.25), CFrame.new(x, 0.2, -1.9), metal, Enum.Material.SmoothPlastic)
+		addMorphPart(morphModel, hrp, "BombProp2" .. i, Vector3.new(2.4, 0.15, 0.25), CFrame.new(x, 0.2, -1.9), metal, Enum.Material.SmoothPlastic)
+	end
+	addMorphPart(morphModel, hrp, "BombTail", Vector3.new(0.5, 2.2, 2.6), CFrame.new(0, 0.5, 2.9) * CFrame.Angles(math.rad(-25), 0, 0), darkGreen, Enum.Material.SmoothPlastic)
+	for i, x in ipairs({ -1.6, 1.6 }) do
+		addMorphPart(morphModel, hrp, "BombLeg" .. i, Vector3.new(1.1, 2.4, 1.1), CFrame.new(x, -1.7, 0.4), darkGreen, Enum.Material.SmoothPlastic)
+		addMorphPart(morphModel, hrp, "BombFoot" .. i, Vector3.new(1.3, 0.6, 1.8), CFrame.new(x, -3.0, 0.0), green, Enum.Material.SmoothPlastic)
+	end
+end
+
+local function beginSkinMorph(name, builder, soundId)
+	local char, hrp = getCharacter()
+	if not char or not hrp then
+		return
+	end
+	if skinState.activeName == name and skinState.model and skinState.model.Parent then
+		playSkinSound(soundId)
+		return
+	end
+	if skinState.model then
+		clearSkinMorph()
+	end
+	skinState.saved = {}
+	skinState.char = char
+	local morphModel = Instance.new("Model")
+	morphModel.Name = "SannyMorph_" .. tostring(name):gsub("%s+", "_")
+	morphModel.Parent = char
+	skinState.model = morphModel
+	for _, obj in ipairs(char:GetChildren()) do
+		if obj:IsA("BasePart") and obj ~= hrp then
+			skinState.saved[obj] = obj.Transparency
+			obj.Transparency = 1
+		elseif obj:IsA("Accessory") then
+			local handle = obj:FindFirstChild("Handle")
+			if handle and handle:IsA("BasePart") then
+				skinState.saved[handle] = handle.Transparency
+				handle.Transparency = 1
+			end
 		end
 	end
-	tungState.saved = {}
-	tungState.active = false
-	stopTungSound()
+	builder(morphModel, hrp)
+	skinState.activeName = name
+	playSkinSound(soundId)
 end
 
+Actions.tung_morph = function()
+	beginSkinMorph("Tung Tung Tung Sahur", buildTung, State["custom.tungSoundId"] or "102954171955897")
+end
+Actions.tralalero_morph = function()
+	beginSkinMorph("Tralalero Tralala", buildTralalero, "75228825333585")
+end
+Actions.bombardiro_morph = function()
+	beginSkinMorph("Bombardiro Crocodilo", buildBombardiro, "70526701470628")
+end
+Actions.tung_unmorph = clearSkinMorph
+
 connect(LocalPlayer.CharacterAdded, function()
-	tungState.active = false
-	tungState.model = nil
-	tungState.saved = {}
-	tungState.char = nil
-	stopTungSound()
+	skinState.activeName = nil
+	skinState.model = nil
+	skinState.saved = {}
+	skinState.char = nil
+	stopSkinSound()
 end)
 
-Actions.tung_morph = morphTung
-Actions.tung_unmorph = unmorphTung
 
 --// Unload / API
 
@@ -4360,9 +4892,13 @@ local function destroy()
 	end
 	destroyed = true
 	pcall(saveConfig)
+	for model, entry in pairs(espEntries) do
+		destroyEspEntry(entry)
+		espEntries[model] = nil
+	end
 	pcall(stopBliss)
-	pcall(stopTungSound)
-	pcall(unmorphTung)
+	pcall(stopSkinSound)
+	pcall(clearSkinMorph)
 	pcall(cancelFly)
 	pcall(setNoclip, false)
 	if noFruitsBanner then
@@ -4371,7 +4907,7 @@ local function destroy()
 	closePopup()
 	restoreMouseState()
 	pcall(function()
-		RunService:UnbindFromRenderStep("SannyProject_Cursor")
+		RunService:UnbindFromRenderStep("SannyHook_Cursor")
 	end)
 	for i = #connections, 1, -1 do
 		local conn = connections[i]
@@ -4382,6 +4918,9 @@ local function destroy()
 	end
 	if gui then
 		gui:Destroy()
+	end
+	if env.SannyHook == api then
+		env.SannyHook = nil
 	end
 	if env.SannyProject == api then
 		env.SannyProject = nil
@@ -4403,5 +4942,6 @@ api = {
 	Destroy = destroy,
 }
 
+env.SannyHook = api
 env.SannyProject = api
 env.AirHubUI = api
