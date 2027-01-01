@@ -6,9 +6,9 @@
 	NOTE: ImGui-LianFlow is a C++ desktop library and cannot run inside Roblox,
 	so this is a native Roblox ScreenGui recreation.
 
-	Functions are wired up to the State table: Aimbot, ESP/Boxes/Chams/Tracers/
-	Head Dots/Health Bar, Crosshair, the Rivals tab (Wallbang: shoot through
-	walls) and the Functions tab buttons all work.
+	Functions are wired up to the State table: Aimbot (incl. Silent Aim),
+	ESP/Boxes/Chams/Tracers/Head Dots/Health Bar, Crosshair, the Rivals tab
+	(Wallbang: shoot through walls) and the Functions tab buttons all work.
 	Visuals are rendered with a ScreenGui layer, so the script works both in
 	Roblox Studio and in executors.
 
@@ -134,7 +134,7 @@ local function onChange(id, value)
 			cancelLock()
 		end
 	end
-	if id == "aimbot.toggle" then
+	if id == "aimbot.toggle" or id == "aimbot.silent" then
 		aimRunning = false
 		if cancelLock then
 			cancelLock()
@@ -1155,6 +1155,7 @@ local MENU = {
 				{ title = "Values", controls = {
 					Toggle("aimbot.enabled", "Enabled", false),
 					Toggle("aimbot.toggle", "Toggle", true),
+					Toggle("aimbot.silent", "Silent Aim", false),
 					Dropdown("aimbot.lockPart", "Lock Part", LOCK_PARTS, "Head"),
 					Textbox("aimbot.hotkey", "Hotkey", "MouseButton2"),
 					Slider("aimbot.sensitivity", "Sensitivity", 0, 1, 0, 2),
@@ -1314,7 +1315,7 @@ local MENU = {
 				} },
 				{ title = "Info", controls = {
 					Note("Wallbang: auto-aims and fires at enemies behind walls."),
-					Note("Raycast Bypass hooks Rivals' Utility.Raycast (executor)."),
+					Note("Silent Aim is in Aimbot. Auto Fire works with it too."),
 				} },
 			},
 		},
@@ -1971,9 +1972,12 @@ local aimLocked = nil
 local aimLockDistance = 0
 local aimOriginalSensitivity = UserInputService.MouseDeltaSensitivity
 local aimTween = nil
+local aimSmoothedDir = nil
+local aimLastTime = 0
 
 function cancelLock()
 	aimLocked = nil
+	aimSmoothedDir = nil
 	if aimTween then
 		pcall(function()
 			aimTween:Cancel()
@@ -1983,6 +1987,10 @@ function cancelLock()
 	if aimOriginalSensitivity ~= nil then
 		UserInputService.MouseDeltaSensitivity = aimOriginalSensitivity
 	end
+end
+
+local function aimbotActive()
+	return State["aimbot.enabled"] == true and (State["aimbot.toggle"] == true or aimRunning)
 end
 
 local function getHotkeyTarget()
@@ -2025,111 +2033,161 @@ local function hotkeyMatches(input)
 	return input.UserInputType == item
 end
 
+local function aimWallBlocked(cam, part, char)
+	local callOk, obscuring = pcall(function()
+		return cam:GetPartsObscuringTarget({ part.Position }, char:GetDescendants())
+	end)
+	return callOk and obscuring ~= nil and #obscuring > 0
+end
+
+local function checkAimTarget(p, cam, lockPart, wallCheckOn)
+	if not p or p == LocalPlayer or not p.Character then
+		return false, nil, nil
+	end
+	local char = p.Character
+	local part = char:FindFirstChild(lockPart)
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not part or not hum then
+		return false, nil, nil
+	end
+	if State["aimbot.teamCheck"] and p.TeamColor == LocalPlayer.TeamColor then
+		return false, nil, nil
+	end
+	if State["aimbot.aliveCheck"] and hum.Health <= 0 then
+		return false, nil, nil
+	end
+	if wallCheckOn and aimWallBlocked(cam, part, char) then
+		return false, nil, nil
+	end
+	return true, char, part
+end
+
 local function updateAim(cam, mouse, vp)
 	-- Toggle ON  -> auto aim (always active while Enabled)
 	-- Toggle OFF -> aim only while the Hotkey is held
-	local active = State["aimbot.enabled"] == true and (State["aimbot.toggle"] == true or aimRunning)
-	if not active then
+	if not aimbotActive() then
+		if aimLocked then
+			cancelLock()
+		end
 		return
 	end
 
-	local lockPart = State["aimbot.lockPart"]
+	local lockPart = State["aimbot.lockPart"] or "Head"
 	local required = State["aimbot.fovEnabled"] and State["aimbot.fovAmount"] or 2000
+	local ignoreWalls = State["rivals.wallbang"] and State["rivals.aimThroughWalls"]
+	local wallCheckOn = State["aimbot.wallCheck"] == true and not ignoreWalls
 
 	if not aimLocked then
 		aimLockDistance = required
 		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= LocalPlayer and p.Character then
-				local char = p.Character
-				local part = char:FindFirstChild(lockPart)
-				local hum = char:FindFirstChildOfClass("Humanoid")
-				if part and hum then
-					local ok = true
-					if State["aimbot.teamCheck"] and p.TeamColor == LocalPlayer.TeamColor then
-						ok = false
-					end
-					if ok and State["aimbot.aliveCheck"] and hum.Health <= 0 then
-						ok = false
-					end
-					if ok and State["aimbot.wallCheck"] and not (State["rivals.wallbang"] and State["rivals.aimThroughWalls"]) then
-						local callOk, obscuring = pcall(function()
-							return cam:GetPartsObscuringTarget({ part.Position }, char:GetDescendants())
-						end)
-						if callOk and obscuring and #obscuring > 0 then
-							ok = false
-						end
-					end
-					if ok then
-						local screen, onScreen = cam:WorldToViewportPoint(part.Position)
-						if onScreen then
-							local dist = (mouse - Vector2.new(screen.X, screen.Y)).Magnitude
-							if dist < aimLockDistance then
-								aimLockDistance = dist
-								aimLocked = p
-							end
-						end
+			local ok, char, part = checkAimTarget(p, cam, lockPart, wallCheckOn)
+			if ok then
+				local screen, onScreen = cam:WorldToViewportPoint(part.Position)
+				if onScreen and screen.Z > 0 then
+					local dist = (mouse - Vector2.new(screen.X, screen.Y)).Magnitude
+					if dist <= aimLockDistance then
+						aimLockDistance = dist
+						aimLocked = p
+						aimSmoothedDir = nil
 					end
 				end
 			end
 		end
 	else
-		local char = aimLocked.Character
-		local part = char and char:FindFirstChild(lockPart)
-		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		local valid = part ~= nil and hum ~= nil and not (State["aimbot.aliveCheck"] and hum.Health <= 0)
-		local screen, onScreen = nil, false
-		if valid then
-			screen, onScreen = cam:WorldToViewportPoint(part.Position)
-		end
-		-- Keep the lock once acquired (do not drop it just because the camera
-		-- turned toward the target); release only when the target is gone,
-		-- dead, behind the camera or far off-screen.
-		if not valid or not onScreen or screen.X < -100 or screen.X > vp.X + 100 or screen.Y < -100 or screen.Y > vp.Y + 100 then
+		local ok, char, part = checkAimTarget(aimLocked, cam, lockPart, wallCheckOn)
+		if ok then
+			local screen = cam:WorldToViewportPoint(part.Position)
+			-- Keep the lock while the target is in front of the camera and not
+			-- far off-screen. Do not drop it just because the target touches
+			-- the viewport edge while the camera is still turning toward it.
+			if screen.Z <= 0 or screen.X < -160 or screen.X > vp.X + 160 or screen.Y < -160 or screen.Y > vp.Y + 160 then
+				cancelLock()
+			end
+		else
 			cancelLock()
 		end
 	end
 
-	if aimLocked and aimLocked.Character then
-		local char = aimLocked.Character
-		local part = char:FindFirstChild(lockPart)
-		if part then
-			-- Prediction (lead): aim at where the target will be after the
-			-- projectile travel time + ping compensation.
-			local aimPos = part.Position
-			if State["aimbot.prediction"] then
-				local root = char:FindFirstChild("HumanoidRootPart")
-				local velocity = root and root.AssemblyLinearVelocity or Vector3.zero
-				if velocity.Magnitude > 0.5 then
-					local dist = (part.Position - cam.CFrame.Position).Magnitude
-					local speed = math.max(State["aimbot.predictionSpeed"] or 800, 1)
-					local ping = State["aimbot.predictionPing"] or 0
-					local lead = dist / speed + ping
-					aimPos = part.Position + velocity * lead
-				end
-			end
+	if not (aimLocked and aimLocked.Character) then
+		return
+	end
+	local char = aimLocked.Character
+	local part = char:FindFirstChild(lockPart)
+	if not part then
+		cancelLock()
+		return
+	end
 
-			if State["aimbot.thirdPerson"] and mousemoverel then
-				local vec = cam:WorldToViewportPoint(aimPos)
-				mousemoverel((vec.X - mouse.X) * State["aimbot.thirdPersonSensitivity"], (vec.Y - mouse.Y) * State["aimbot.thirdPersonSensitivity"])
-			else
-				local sens = State["aimbot.sensitivity"]
-				if sens > 0 then
-					if aimTween then
-						pcall(function()
-							aimTween:Cancel()
-						end)
-					end
-					aimTween = TweenService:Create(cam, TweenInfo.new(sens, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-						CFrame = CFrame.new(cam.CFrame.Position, aimPos),
-					})
-					aimTween:Play()
-				else
-					cam.CFrame = CFrame.new(cam.CFrame.Position, aimPos)
-				end
-				UserInputService.MouseDeltaSensitivity = 0
-			end
+	-- Silent aim: never move the camera. The Rivals hooks redirect the shot
+	-- to the locked target instead (see the Rivals section below).
+	if State["aimbot.silent"] == true then
+		return
+	end
+
+	-- Prediction (lead): aim at where the target will be after the
+	-- projectile travel time + ping compensation.
+	local aimPos = part.Position
+	if State["aimbot.prediction"] then
+		local root = char:FindFirstChild("HumanoidRootPart")
+		local velocity = root and root.AssemblyLinearVelocity or Vector3.zero
+		if velocity.Magnitude > 0.5 then
+			local dist = (part.Position - cam.CFrame.Position).Magnitude
+			local speed = math.max(State["aimbot.predictionSpeed"] or 800, 1)
+			local ping = State["aimbot.predictionPing"] or 0
+			local lead = dist / speed + ping
+			aimPos = part.Position + velocity * lead
 		end
 	end
+
+	local camPos = cam.CFrame.Position
+	local goalDir = aimPos - camPos
+	if goalDir.Magnitude < 0.01 then
+		return
+	end
+	goalDir = goalDir.Unit
+
+	local now = os.clock()
+	local dt = math.clamp(now - (aimLastTime > 0 and aimLastTime or now), 0, 0.1)
+	aimLastTime = now
+
+	if State["aimbot.thirdPerson"] and mousemoverel then
+		local screen = cam:WorldToViewportPoint(aimPos)
+		local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+		local k = math.clamp(tonumber(State["aimbot.thirdPersonSensitivity"]) or 1, 0.1, 5)
+		mousemoverel((screen.X - center.X) * k, (screen.Y - center.Y) * k)
+		return
+	end
+
+	local sens = tonumber(State["aimbot.sensitivity"]) or 0
+	local dir
+	if sens <= 0 then
+		dir = goalDir
+	else
+		local startDir = aimSmoothedDir
+		if not startDir then
+			local look = cam.CFrame.LookVector
+			-- Always start from the player's current view direction so the
+			-- camera takes the short way to the target and never flips around.
+			if look:Dot(goalDir) < 0.999 then
+				startDir = look
+			else
+				startDir = goalDir
+			end
+		end
+		local alpha = 1 - math.exp(-dt / sens)
+		dir = startDir:Lerp(goalDir, math.clamp(alpha, 0, 1))
+		if dir.Magnitude < 0.001 then
+			dir = goalDir
+		else
+			dir = dir.Unit
+		end
+	end
+	aimSmoothedDir = dir
+	-- Set the camera directly every frame (no tween). Tweening a CFrame that
+	-- the default camera module rewrites each frame caused the camera to
+	-- jitter and sometimes swing the wrong way.
+	cam.CFrame = CFrame.lookAt(camPos, camPos + dir)
+	UserInputService.MouseDeltaSensitivity = 0
 end
 
 local function updateFovCircle(mouse)
@@ -2141,7 +2199,7 @@ local function updateFovCircle(mouse)
 	end
 end
 
---// Rivals: Wallbang (shoot through walls)
+--// Rivals: Wallbang + Silent Aim (shoot through walls / redirect shots)
 
 local wallbangTarget = nil -- { player, character, part }
 local wallbangLastFire = 0
@@ -2152,12 +2210,60 @@ local wallbangUtilityHooked = false
 local wallbangNamecallHooked = false
 local wallbangOriginalUtilRaycast = nil
 local wallbangOldNamecall = nil
-local wallbangFighterCtrl = nil
-local wallbangFighterCtrlInst = nil
 local wallbangMouseDown = false
 
-local function aimbotIsAiming()
-	return State["aimbot.enabled"] == true and (State["aimbot.toggle"] == true or aimRunning)
+-- Rivals modules (resolved lazily while Wallbang / Silent Aim is enabled)
+local rivalsUtil = nil
+local rivalsCons = nil
+local rivalsElib = nil
+local rivalsFctrl = nil
+local rivalsUseRem = nil
+local rivalsHookedLf = nil
+local rivalsOrigGetCameraData = nil
+local rivalsCameraDataWrapper = nil
+
+local function silentAimActive()
+	return State["aimbot.enabled"] == true
+		and State["aimbot.silent"] == true
+		and aimbotActive()
+		and aimLocked ~= nil
+		and aimLocked.Character ~= nil
+end
+
+local function getSilentTarget()
+	if not silentAimActive() then
+		return nil
+	end
+	local char = aimLocked.Character
+	local part = char and char:FindFirstChild(State["aimbot.lockPart"] or "Head")
+	if part then
+		return { player = aimLocked, character = char, part = part }
+	end
+	return nil
+end
+
+local function wallbangBypassActive()
+	if not wallbangHooksWanted or State["rivals.wallbang"] ~= true or State["rivals.raycastBypass"] ~= true then
+		return false
+	end
+	local tgt = wallbangTarget
+	return tgt ~= nil and tgt.character ~= nil and tgt.part ~= nil and tgt.character.Parent ~= nil and tgt.part.Parent ~= nil
+end
+
+-- Returns the target shots should be redirected to and whether the redirect is
+-- silent (no direction check: the camera is not pointing at the target).
+local function getShotTarget()
+	local silent = getSilentTarget()
+	if silent then
+		return silent, true
+	end
+	if wallbangBypassActive() then
+		-- When "Aim Through Walls" is on the camera is steered to the target, so
+		-- no direction gate is needed (this also makes auto-fire reliable while
+		-- the camera smoothing is still converging).
+		return wallbangTarget, State["rivals.aimThroughWalls"] == true
+	end
+	return nil, false
 end
 
 local function getCharacterFromPart(inst)
@@ -2188,20 +2294,373 @@ local function wallbangIsLocalOrigin(origin)
 	return near(head and head.Position) or near(root and root.Position) or (cam ~= nil and near(cam.CFrame.Position))
 end
 
-local function wallbangBypassActive()
-	if not wallbangHooksWanted or State["rivals.wallbang"] ~= true or State["rivals.raycastBypass"] ~= true then
-		return false
+local function tryRequire(inst)
+	if not inst then
+		return nil
 	end
-	local tgt = wallbangTarget
-	return tgt ~= nil and tgt.character ~= nil and tgt.part ~= nil and tgt.character.Parent ~= nil and tgt.part.Parent ~= nil
+	local ok, mod = pcall(require, inst)
+	if ok and type(mod) == "table" then
+		return mod
+	end
+	return nil
 end
 
--- Rivals weapon hitscan goes through ReplicatedStorage.Modules.Utility:Raycast(
--- origin, targetPos, distance, whitelist, filterType). When Wallbang is on we
--- redirect that cast at the current target with an Include filter containing
--- only the target's character, so geometry between us and the target is ignored.
--- A guarded __namecall Raycast hook covers weapons that call Workspace:Raycast directly.
+local function resolveRivalsModules()
+	local mods = ReplicatedStorage:FindFirstChild("Modules")
+	if mods then
+		if not rivalsUtil then
+			rivalsUtil = tryRequire(mods:FindFirstChild("Utility"))
+		end
+		if not rivalsCons then
+			rivalsCons = tryRequire(mods:FindFirstChild("CONSTANTS"))
+		end
+		if not rivalsElib then
+			rivalsElib = tryRequire(mods:FindFirstChild("EnumLibrary"))
+		end
+	end
+	local psc = LocalPlayer:FindFirstChild("PlayerScripts")
+	local ctrls = psc and psc:FindFirstChild("Controllers")
+	local fcInst = ctrls and ctrls:FindFirstChild("FighterController")
+	if fcInst and not rivalsFctrl then
+		rivalsFctrl = tryRequire(fcInst)
+	end
+	local rems = ReplicatedStorage:FindFirstChild("Remotes")
+	local repl = rems and rems:FindFirstChild("Replication")
+	local fighter = repl and repl:FindFirstChild("Fighter")
+	local useItem = fighter and fighter:FindFirstChild("UseItem")
+	if useItem then
+		rivalsUseRem = useItem
+	end
+end
+
+local function getLocalFighter()
+	local fctrl = rivalsFctrl
+	if not fctrl then
+		return nil
+	end
+	local ok, lf = pcall(function()
+		local f = fctrl.LocalFighter
+		if not f and type(fctrl.GetFighter) == "function" then
+			f = fctrl:GetFighter(LocalPlayer)
+		end
+		return f
+	end)
+	if ok then
+		return lf
+	end
+	return nil
+end
+
+-- Builds the same encoded camera/shot data Rivals weapons send to the server:
+--   [0] = origin CFrame, [1] = look CFrame, [2] = hit instance, [3] = hit CFrame
+-- The raycast is done with an Include filter containing only the target's
+-- character, so walls between the shooter and the target are ignored.
+local function buildAimCameraData(lf, tgt, offCf, rawCf)
+	if not rivalsUtil or type(rivalsUtil.Raycast) ~= "function" then
+		return nil
+	end
+	local char = tgt.character
+	local part = tgt.part
+	if not char or not part or not part.Parent then
+		return nil
+	end
+	local hd = char:FindFirstChild("Head") or part
+	local rt = char:FindFirstChild("HumanoidRootPart") or part
+	local aPos = hd and hd.Position or (rt and rt.Position)
+	if not aPos then
+		return nil
+	end
+	local lc = LocalPlayer.Character
+	local lh = lc and (lc:FindFirstChild("Head") or lc:FindFirstChild("HumanoidRootPart"))
+	local cam = workspace.CurrentCamera
+	local oPos = (lh and lh.Position) or (cam and cam.CFrame.Position) or aPos
+
+	local lCf = CFrame.lookAt(oPos, aPos)
+	if offCf then
+		lCf = lCf * offCf
+	end
+	local oCf = CFrame.new(oPos) * lCf.Rotation
+
+	local wl = {}
+	if lf and type(lf.GetRaycastWhitelist) == "function" then
+		local ok, w = pcall(lf.GetRaycastWhitelist, lf, true)
+		if ok and type(w) == "table" then
+			for i, v in ipairs(w) do
+				wl[i] = v
+			end
+		end
+	end
+	if hd and not table.find(wl, hd) then
+		table.insert(wl, hd)
+	end
+	if rt and not table.find(wl, rt) then
+		table.insert(wl, rt)
+	end
+
+	local maxD = (rivalsCons and tonumber(rivalsCons.MAX_RAYCAST_DISTANCE)) or 1000
+	local okRay, ray = pcall(function()
+		return rivalsUtil:Raycast(oPos, oPos + lCf.LookVector * maxD, maxD, wl, Enum.RaycastFilterType.Include)
+	end)
+	if not okRay then
+		return nil
+	end
+	local hInst = (ray and ray.Instance) or hd or rt
+	local hPos = (ray and ray.Instance and ray.Position) or aPos
+	local okRel, rCf = pcall(function()
+		return hInst.CFrame:ToObjectSpace(CFrame.new(hPos))
+	end)
+	if not okRel then
+		return nil
+	end
+
+	local dat = {
+		[utf8.char(0)] = oCf,
+		[utf8.char(1)] = lCf,
+		[utf8.char(2)] = hInst,
+		[utf8.char(3)] = rCf,
+	}
+	if not rawCf then
+		if type(rivalsUtil.EncodeCFrame) ~= "function" then
+			return nil
+		end
+		for _, k in ipairs({ utf8.char(0), utf8.char(1), utf8.char(3) }) do
+			if dat[k] then
+				local okEnc, enc = pcall(rivalsUtil.EncodeCFrame, rivalsUtil, dat[k])
+				if not okEnc then
+					return nil
+				end
+				dat[k] = enc
+			end
+		end
+	end
+	return dat, ray, oPos, hPos
+end
+
+-- Makes the weapon think its cooldown is over so the Fire Rate slider (and
+-- not the weapon's own cooldown) controls the auto-fire speed.
+local function setFastCooldown(eq)
+	if not eq then
+		return
+	end
+	local cd = 0.00002
+	local now = tick()
+	eq._shoot_cooldown = now + cd
+	eq._shoot_cooldown_no_ammo = 0
+	eq._reload_cooldown = 0
+	eq._reload_cancel_cooldown = 0
+	eq._is_revolver_quick_shooting = nil
+	eq._is_input_queueing = false
+	local inf = eq.Info
+	if type(inf) == "table" then
+		inf.ShootCooldown = cd
+		inf.BurstCooldown = cd
+		inf.QuickShotCooldown = cd
+	end
+end
+
+local function getEquippedGun(lf)
+	if not lf then
+		return nil
+	end
+	local eq = lf.EquippedItem
+	if not eq or eq._destroyed then
+		return nil
+	end
+	if eq.IsEquipped == false then
+		return nil
+	end
+	local inf = eq.Info
+	local ic = inf and inf.Class
+	local it = inf and inf.Type
+	local melee = ic == "Melee" or it == "Melee" or (type(eq.StartShooting) ~= "function" and type(eq.Swing) == "function")
+	if melee then
+		return nil
+	end
+	if type(eq.StartShooting) == "function" or type(eq.Input) == "function" or (ic ~= nil and ic ~= "Utility" and ic ~= "Consumable") then
+		return eq
+	end
+	return nil
+end
+
+local function fireRivalsWeapon(tgt)
+	local lf = getLocalFighter()
+	if not lf or not tgt then
+		return false
+	end
+	local eq = getEquippedGun(lf)
+	if not eq then
+		return false
+	end
+
+	-- Encoded shot data aimed at the target (used by the remote fallback and
+	-- also returned by the GetCameraData override when the weapon asks for it).
+	local enc = nil
+	if rivalsUtil then
+		local ok, dat = pcall(buildAimCameraData, lf, tgt, nil, false)
+		if ok then
+			enc = dat
+		end
+	end
+
+	pcall(setFastCooldown, eq)
+	eq.IsEquipped = true
+	eq._destroyed = false
+
+	if type(eq.Input) == "function" then
+		local okI, did = pcall(eq.Input, eq, "StartShooting", false, false)
+		if okI and did then
+			return true
+		end
+	end
+
+	local called = false
+	if type(eq.StartShooting) == "function" then
+		local okS = pcall(eq.StartShooting, eq, false, false)
+		if okS then
+			called = true
+		end
+	end
+
+	-- Server-side fallback: send the shot through the same remote the weapon uses.
+	local oid = nil
+	if type(eq.Get) == "function" then
+		local okG, id = pcall(eq.Get, eq, "ObjectID")
+		if okG then
+			oid = id
+		end
+	elseif eq.ObjectID ~= nil then
+		oid = eq.ObjectID
+	end
+	if oid and enc and rivalsUseRem and type(rivalsUseRem.FireServer) == "function" then
+		local act = nil
+		if type(eq.ToEnum) == "function" then
+			local okT, v = pcall(eq.ToEnum, eq, "StartShooting")
+			if okT then
+				act = v
+			end
+		end
+		if act == nil and rivalsElib and type(rivalsElib.ToEnum) == "function" then
+			local okT, v = pcall(rivalsElib.ToEnum, rivalsElib, "StartShooting")
+			if okT then
+				act = v
+			end
+		end
+		if act ~= nil then
+			local okR = pcall(function()
+				rivalsUseRem:FireServer(oid, act, enc, true, false)
+			end)
+			if okR then
+				called = true
+			end
+		end
+	end
+	return called
+end
+
+local function fireGeneric()
+	if type(mouse1click) == "function" then
+		local ok = pcall(mouse1click)
+		if ok then
+			return true
+		end
+	end
+	if type(mouse1press) == "function" and not wallbangMouseDown then
+		wallbangMouseDown = true
+		pcall(mouse1press)
+		task.delay(0.04, function()
+			if type(mouse1release) == "function" then
+				pcall(mouse1release)
+			end
+			wallbangMouseDown = false
+		end)
+		return true
+	end
+	local char = LocalPlayer.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if tool then
+		local ok = pcall(function()
+			tool:Activate()
+		end)
+		if ok then
+			return true
+		end
+	end
+	return false
+end
+
+local function fireWeapon(tgt)
+	if fireRivalsWeapon(tgt) then
+		return true
+	end
+	return fireGeneric()
+end
+
+local function restoreCameraDataOverride()
+	if rivalsHookedLf and rivalsOrigGetCameraData and rivalsCameraDataWrapper then
+		local lf = rivalsHookedLf
+		pcall(function()
+			if lf.GetCameraData == rivalsCameraDataWrapper then
+				lf.GetCameraData = rivalsOrigGetCameraData
+			end
+		end)
+	end
+	rivalsHookedLf = nil
+	rivalsOrigGetCameraData = nil
+	rivalsCameraDataWrapper = nil
+end
+
+-- While Silent Aim / Wallbang is active, make the local fighter's
+-- GetCameraData return shot data aimed at the target instead of the camera.
+-- Rivals weapons call it when firing and send the result to the server.
+local function ensureCameraDataOverride()
+	local lf = getLocalFighter()
+	if not lf then
+		return
+	end
+	if rivalsHookedLf == lf and lf.GetCameraData == rivalsCameraDataWrapper then
+		return
+	end
+	if rivalsHookedLf then
+		restoreCameraDataOverride()
+	end
+	local orig = lf.GetCameraData
+	if type(orig) ~= "function" then
+		return
+	end
+	local wrapper
+	wrapper = function(self, wl, offCf, rawCf)
+		local tgt, isSilent = getShotTarget()
+		if tgt then
+			local okCam = true
+			if not isSilent then
+				local cam = workspace.CurrentCamera
+				if cam then
+					local toT = tgt.part.Position - cam.CFrame.Position
+					okCam = toT.Magnitude < 0.01 or cam.CFrame.LookVector:Dot(toT.Unit) >= 0.8
+				end
+			end
+			if okCam then
+				local ok, dat = pcall(buildAimCameraData, lf, tgt, offCf, rawCf)
+				if ok and dat then
+					return dat
+				end
+			end
+		end
+		return orig(lf, wl, offCf, rawCf)
+	end
+	rivalsHookedLf = lf
+	rivalsOrigGetCameraData = orig
+	rivalsCameraDataWrapper = wrapper
+	lf.GetCameraData = wrapper
+end
+
+-- Hooks the Rivals raycast chokepoints:
+--  * Utility.Raycast (weapon hitscan) is redirected at the target with an
+--    Include filter containing only the target's character, ignoring walls.
+--  * A guarded __namecall Raycast hook covers weapons that call
+--    Workspace:Raycast directly.
 local function installWallbangHooks()
+	resolveRivalsModules()
 	local function wrap(fn)
 		if type(newcclosure) == "function" then
 			local ok, wrapped = pcall(newcclosure, fn)
@@ -2212,54 +2671,48 @@ local function installWallbangHooks()
 		return fn
 	end
 
-	if not wallbangUtilityHooked and type(hookfunction) == "function" then
-		local mods = ReplicatedStorage:FindFirstChild("Modules")
-		local utilityInst = mods and mods:FindFirstChild("Utility")
-		if utilityInst then
-			local okReq, util = pcall(require, utilityInst)
-			if okReq and type(util) == "table" and type(util.Raycast) == "function" then
-				local original = util.Raycast
-				local hookFn = wrap(function(self, origin, targetPos, distance, filter, filterType, ...)
-					if not wallbangBypassActive() then
-						return original(self, origin, targetPos, distance, filter, filterType, ...)
-					end
-					local tgt = wallbangTarget
-					if typeof(origin) ~= "Vector3" or typeof(targetPos) ~= "Vector3" then
-						return original(self, origin, targetPos, distance, filter, filterType, ...)
-					end
-					local okPos, toTarget = pcall(function()
-						return tgt.part.Position - origin
-					end)
-					if not okPos or typeof(toTarget) ~= "Vector3" then
-						return original(self, origin, targetPos, distance, filter, filterType, ...)
-					end
-					local dir = targetPos - origin
-					local maxD = tonumber(distance) or dir.Magnitude
-					if dir.Magnitude < 0.01 or toTarget.Magnitude < 0.01
-						or dir.Unit:Dot(toTarget.Unit) < 0.8
-						or toTarget.Magnitude > maxD + 2 then
-						return original(self, origin, targetPos, distance, filter, filterType, ...)
-					end
-					local first = original(self, origin, targetPos, distance, filter, filterType, ...)
-					if first and first.Instance and getCharacterFromPart(first.Instance) then
-						return first
-					end
-					local wl = { tgt.character }
-					local okCast, redirected = pcall(original, self, origin, tgt.part.Position, maxD, wl, Enum.RaycastFilterType.Include)
-					if okCast and redirected and redirected.Instance and getCharacterFromPart(redirected.Instance) then
-						return redirected
-					end
-					return first
-				end)
-				local okHook, hooked = pcall(hookfunction, original, hookFn)
-				if okHook then
-					wallbangOriginalUtilRaycast = original
-					if hooked ~= nil then
-						util.Raycast = hooked
-					end
-					wallbangUtilityHooked = true
-				end
+	if not wallbangUtilityHooked and type(hookfunction) == "function" and rivalsUtil and type(rivalsUtil.Raycast) == "function" then
+		local original = rivalsUtil.Raycast
+		local hookFn = wrap(function(self, origin, targetPos, distance, filter, filterType, ...)
+			local tgt, isSilent = getShotTarget()
+			if not tgt then
+				return original(self, origin, targetPos, distance, filter, filterType, ...)
 			end
+			if typeof(origin) ~= "Vector3" or typeof(targetPos) ~= "Vector3" then
+				return original(self, origin, targetPos, distance, filter, filterType, ...)
+			end
+			local okPos, toTarget = pcall(function()
+				return tgt.part.Position - origin
+			end)
+			if not okPos or typeof(toTarget) ~= "Vector3" then
+				return original(self, origin, targetPos, distance, filter, filterType, ...)
+			end
+			local dir = targetPos - origin
+			local maxD = tonumber(distance) or dir.Magnitude
+			if dir.Magnitude < 0.01 or toTarget.Magnitude < 0.01 or toTarget.Magnitude > maxD + 2 then
+				return original(self, origin, targetPos, distance, filter, filterType, ...)
+			end
+			if not isSilent and dir.Unit:Dot(toTarget.Unit) < 0.8 then
+				return original(self, origin, targetPos, distance, filter, filterType, ...)
+			end
+			local first = original(self, origin, targetPos, distance, filter, filterType, ...)
+			if first and first.Instance and getCharacterFromPart(first.Instance) then
+				return first
+			end
+			local wl = { tgt.character }
+			local okCast, redirected = pcall(original, self, origin, tgt.part.Position, maxD, wl, Enum.RaycastFilterType.Include)
+			if okCast and redirected and redirected.Instance and getCharacterFromPart(redirected.Instance) then
+				return redirected
+			end
+			return first
+		end)
+		local okHook, hooked = pcall(hookfunction, original, hookFn)
+		if okHook then
+			wallbangOriginalUtilRaycast = original
+			if hooked ~= nil then
+				rivalsUtil.Raycast = hooked
+			end
+			wallbangUtilityHooked = true
 		end
 	end
 
@@ -2268,14 +2721,17 @@ local function installWallbangHooks()
 			local old
 			old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
 				local method = getnamecallmethod()
-				if method ~= "Raycast" or self ~= workspace or not wallbangBypassActive() then
+				if method ~= "Raycast" or self ~= workspace then
 					return old(self, ...)
 				end
 				if type(checkcaller) == "function" and checkcaller() then
 					return old(self, ...)
 				end
+				local tgt, isSilent = getShotTarget()
+				if not tgt then
+					return old(self, ...)
+				end
 				local origin, dir = ...
-				local tgt = wallbangTarget
 				if typeof(origin) ~= "Vector3" or typeof(dir) ~= "Vector3" or not wallbangIsLocalOrigin(origin) then
 					return old(self, ...)
 				end
@@ -2285,9 +2741,10 @@ local function installWallbangHooks()
 				if not okPos or typeof(toTarget) ~= "Vector3" then
 					return old(self, ...)
 				end
-				if dir.Magnitude < 0.01 or toTarget.Magnitude < 0.01
-					or dir.Unit:Dot(toTarget.Unit) < 0.8
-					or toTarget.Magnitude > dir.Magnitude + 2 then
+				if dir.Magnitude < 0.01 or toTarget.Magnitude < 0.01 or toTarget.Magnitude > dir.Magnitude + 2 then
+					return old(self, ...)
+				end
+				if not isSilent and dir.Unit:Dot(toTarget.Unit) < 0.8 then
 					return old(self, ...)
 				end
 				local result = old(self, ...)
@@ -2357,7 +2814,7 @@ local function findWallbangTarget(cam, vp)
 					local worldDist = (part.Position - camPos).Magnitude
 					if worldDist <= maxDist then
 						local screen, onScreen = cam:WorldToViewportPoint(part.Position)
-						if onScreen then
+						if onScreen and screen.Z > 0 then
 							local screenDist = (center - Vector2.new(screen.X, screen.Y)).Magnitude
 							if screenDist <= fov then
 								local score = screenDist + worldDist * 0.01
@@ -2375,149 +2832,84 @@ local function findWallbangTarget(cam, vp)
 	return best
 end
 
-local function getRivalsFighterController()
-	local psc = LocalPlayer:FindFirstChild("PlayerScripts")
-	local ctrls = psc and psc:FindFirstChild("Controllers")
-	local fcInst = ctrls and ctrls:FindFirstChild("FighterController")
-	if not fcInst then
-		return nil
-	end
-	if wallbangFighterCtrl and wallbangFighterCtrlInst == fcInst then
-		return wallbangFighterCtrl
-	end
-	local ok, mod = pcall(require, fcInst)
-	if ok and type(mod) == "table" then
-		wallbangFighterCtrl = mod
-		wallbangFighterCtrlInst = fcInst
-		return mod
-	end
-	return nil
-end
-
-local function tryRivalsFire()
-	local ok, fired = pcall(function()
-		local fctrl = getRivalsFighterController()
-		if not fctrl then
-			return false
-		end
-		local lf = fctrl.LocalFighter
-		if not lf and type(fctrl.GetFighter) == "function" then
-			lf = fctrl:GetFighter(LocalPlayer)
-		end
-		local eq = lf and lf.EquippedItem
-		if not eq or eq._destroyed or eq.IsEquipped == false then
-			return false
-		end
-		if type(eq.Input) == "function" then
-			local okI, did = pcall(function()
-				return eq:Input("StartShooting", false, false)
-			end)
-			if okI and did then
-				return true
-			end
-		end
-		if type(eq.StartShooting) == "function" then
-			local okS = pcall(eq.StartShooting, eq, false, false)
-			if okS then
-				return true
-			end
-		end
-		return false
-	end)
-	return ok and fired == true
-end
-
-local function fireWeapon()
-	if tryRivalsFire() then
-		return true
-	end
-	if type(mouse1click) == "function" then
-		local ok = pcall(mouse1click)
-		if ok then
-			return true
-		end
-	end
-	if type(mouse1press) == "function" and not wallbangMouseDown then
-		wallbangMouseDown = true
-		pcall(mouse1press)
-		task.delay(0.04, function()
-			if type(mouse1release) == "function" then
-				pcall(mouse1release)
-			end
-			wallbangMouseDown = false
-		end)
-		return true
-	end
-	local char = LocalPlayer.Character
-	local tool = char and char:FindFirstChildOfClass("Tool")
-	if tool then
-		local ok = pcall(function()
-			tool:Activate()
-		end)
-		if ok then
-			return true
-		end
-	end
-	return false
-end
-
-local function updateWallbang(cam, vp)
-	if State["rivals.wallbang"] ~= true then
+local function updateRivals(cam, vp)
+	local wallbangOn = State["rivals.wallbang"] == true
+	local silentMode = State["aimbot.enabled"] == true and State["aimbot.silent"] == true and aimbotActive()
+	if not wallbangOn and not silentMode then
 		if wallbangTarget then
 			resetWallbang()
 		end
+		if rivalsHookedLf then
+			restoreCameraDataOverride()
+		end
+		wallbangHooksWanted = false
 		return
 	end
 
-	if State["rivals.raycastBypass"] then
+	local silentTgt = getSilentTarget()
+
+	if silentMode or (wallbangOn and State["rivals.raycastBypass"] == true) then
 		wallbangHooksWanted = true
-		if not (wallbangUtilityHooked and wallbangNamecallHooked) and not wallbangHooksBusy then
-			local now = os.clock()
-			if now >= wallbangNextHookAttempt then
-				wallbangNextHookAttempt = now + 2
-				wallbangHooksBusy = true
-				task.spawn(function()
-					local ok = pcall(installWallbangHooks)
-					wallbangHooksBusy = false
-					if not ok then
-						wallbangNextHookAttempt = os.clock() + 2
-					end
-				end)
+		if (type(hookfunction) == "function" or type(hookmetamethod) == "function") and not wallbangHooksBusy then
+			local complete = rivalsUtil ~= nil and rivalsFctrl ~= nil and (wallbangUtilityHooked or wallbangNamecallHooked or type(hookfunction) ~= "function")
+			if not complete then
+				local now = os.clock()
+				if now >= wallbangNextHookAttempt then
+					wallbangNextHookAttempt = now + 1
+					wallbangHooksBusy = true
+					task.spawn(function()
+						local ok = pcall(installWallbangHooks)
+						wallbangHooksBusy = false
+						if not ok then
+							wallbangNextHookAttempt = os.clock() + 1
+						end
+					end)
+				end
 			end
 		end
 	else
 		wallbangHooksWanted = false
 	end
 
-	local target = findWallbangTarget(cam, vp)
-	if aimbotIsAiming() and aimLocked and aimLocked.Character then
-		local lockPart = State["rivals.lockPart"] or "Head"
-		local part = aimLocked.Character:FindFirstChild(lockPart)
-		if part then
-			target = { player = aimLocked, character = aimLocked.Character, part = part }
+	local wbTarget = nil
+	if wallbangOn then
+		wbTarget = findWallbangTarget(cam, vp)
+		if aimbotActive() and aimLocked and aimLocked.Character then
+			local part = aimLocked.Character:FindFirstChild(State["rivals.lockPart"] or "Head")
+			if part then
+				wbTarget = { player = aimLocked, character = aimLocked.Character, part = part }
+			end
 		end
 	end
-	wallbangTarget = target
+	wallbangTarget = wbTarget
 
-	if not target then
+	local shotTarget = silentTgt or wbTarget
+
+	-- Keep the shot-data override installed while it can be used, remove it
+	-- as soon as neither Silent Aim nor Wallbang has a target.
+	if silentTgt or (wallbangOn and wbTarget and State["rivals.raycastBypass"] == true) then
+		ensureCameraDataOverride()
+	elseif rivalsHookedLf then
+		restoreCameraDataOverride()
+	end
+
+	if not shotTarget then
 		wallbangLastFire = 0
 		return
 	end
 
-	local now = os.clock()
-
-	-- Aim the camera straight at the target (overrides the camera module
-	-- because this runs near the end of the render step). If the main aimbot
-	-- is active it already steers the camera, so we leave it alone.
-	if State["rivals.aimThroughWalls"] and not aimbotIsAiming() then
-		cam.CFrame = CFrame.new(cam.CFrame.Position, target.part.Position)
+	-- Wallbang camera aim. Silent Aim never moves the camera; when the main
+	-- aimbot is active it already steers the camera, so leave it alone.
+	if wallbangOn and not silentTgt and State["rivals.aimThroughWalls"] and not aimbotActive() then
+		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, shotTarget.part.Position)
 	end
 
 	if State["rivals.autoFire"] then
-		local interval = math.max(tonumber(State["rivals.fireRate"]) or 100, 10) / 1000
+		local interval = math.max(tonumber(State["rivals.fireRate"]) or 100, 30) / 1000
+		local now = os.clock()
 		if now - wallbangLastFire >= interval then
 			wallbangLastFire = now
-			fireWeapon()
+			fireWeapon(shotTarget)
 		end
 	end
 end
@@ -2887,7 +3279,7 @@ local function render()
 	local mouse = UserInputService:GetMouseLocation()
 	updateAim(cam, mouse, vp)
 	updateFovCircle(mouse)
-	updateWallbang(cam, vp)
+	updateRivals(cam, vp)
 	updateCrosshair(vp, mouse)
 	updatePlayers(cam, vp, mouse)
 end
@@ -3106,6 +3498,9 @@ local function destroy()
 	resetWallbang()
 	aimRunning = false
 	wallbangHooksWanted = false
+	if rivalsHookedLf then
+		restoreCameraDataOverride()
+	end
 	pcall(function()
 		if wallbangOriginalUtilRaycast then
 			local mods = ReplicatedStorage:FindFirstChild("Modules")
