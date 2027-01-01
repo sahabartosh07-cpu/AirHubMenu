@@ -6,9 +6,10 @@
 	NOTE: ImGui-LianFlow is a C++ desktop library and cannot run inside Roblox,
 	so this is a native Roblox ScreenGui recreation.
 
-	All gameplay functions are intentionally removed for now. Controls only
-	update the local State table (getgenv().AirHubUI.State), so real logic can
-	be hooked up later via onChange() in this file.
+	Functions are wired up to the State table: Aimbot, ESP/Boxes/Chams/Tracers/
+	Head Dots/Health Bar, Crosshair and the Functions tab buttons all work.
+	Visuals are rendered with a ScreenGui layer, so the script works both in
+	Roblox Studio and in executors.
 
 	Toggle menu: Right Shift
 	Unload:      getgenv().AirHubUI.Destroy()
@@ -18,6 +19,7 @@ local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
+local RunService = game:GetService("RunService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -105,17 +107,76 @@ local function formatNumber(value, decimals)
 	return tostring(math.floor(value + 0.5))
 end
 
---// State (survives until Destroy; ready to be used by real functions later)
+--// State / registries
 
 local State = {}
-
-local function onChange(id, value)
-	-- Intentionally empty: hook real functionality up here when needed.
-end
+local Setters = {} -- id -> function(value): updates a control's visuals without firing onChange
+local Defaults = {} -- id -> default value (filled while pages are built)
+local Actions = {} -- function name -> handler (Functions tab buttons)
+local api
 
 local activeSlider = nil
 local visible = true
 local setVisible
+
+-- Runtime flags shared with onChange
+local aimRunning = false
+local cancelLock
+local onMouseCursorToggle
+
+local function onChange(id, value)
+	if id == "aimbot.enabled" and not value then
+		if cancelLock then
+			cancelLock()
+		end
+	end
+	if id == "aimbot.toggle" and not value then
+		aimRunning = false
+		if cancelLock then
+			cancelLock()
+		end
+	end
+	if id == "crosshair.mouseCursor" and onMouseCursorToggle then
+		onMouseCursorToggle(value)
+	end
+end
+
+--// Mouse cursor (kept visible and unlocked while the menu is open)
+
+local savedMouseIcon = nil
+local savedMouseBehavior = nil
+
+local function saveMouseState()
+	if savedMouseIcon == nil then
+		savedMouseIcon = UserInputService.MouseIconEnabled
+		savedMouseBehavior = UserInputService.MouseBehavior
+	end
+end
+
+local function forceCursorVisible()
+	if not UserInputService.MouseIconEnabled then
+		UserInputService.MouseIconEnabled = true
+	end
+	if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	end
+end
+
+local function restoreMouseState()
+	if savedMouseIcon ~= nil then
+		UserInputService.MouseIconEnabled = savedMouseIcon
+		UserInputService.MouseBehavior = savedMouseBehavior
+		savedMouseIcon = nil
+		savedMouseBehavior = nil
+	end
+end
+
+function onMouseCursorToggle(value)
+	savedMouseIcon = value
+	if not visible then
+		UserInputService.MouseIconEnabled = value
+	end
+end
 
 --// ScreenGui
 
@@ -257,6 +318,9 @@ local function buildToggle(parent, spec, order)
 		end
 	end
 	apply(spec.default, true)
+	Setters[spec.id] = function(value)
+		apply(value, true)
+	end
 
 	row.Activated:Connect(function()
 		local newValue = not State[spec.id]
@@ -379,6 +443,9 @@ local function buildSlider(parent, spec, order)
 	end
 
 	apply(spec.default)
+	Setters[spec.id] = function(value)
+		apply(value)
+	end
 
 	hit.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -452,6 +519,10 @@ local function buildDropdown(parent, spec, order)
 	})
 
 	State[spec.id] = spec.default
+	Setters[spec.id] = function(value)
+		State[spec.id] = value
+		valueLabel.Text = tostring(value)
+	end
 
 	box.MouseEnter:Connect(function()
 		box.BackgroundColor3 = Theme.ElementHover
@@ -688,6 +759,10 @@ local function buildColorPicker(parent, spec, order)
 	local swatchStroke = create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Transparency = 0.85, Parent = swatch })
 
 	State[spec.id] = spec.default
+	Setters[spec.id] = function(value)
+		State[spec.id] = value
+		swatch.BackgroundColor3 = value
+	end
 
 	swatch.MouseEnter:Connect(function()
 		swatchStroke.Transparency = 0.55
@@ -856,6 +931,11 @@ local function buildTextbox(parent, spec, order)
 	create("UIPadding", { PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 9), Parent = box })
 	local stroke = create("UIStroke", { Color = Theme.Accent, Transparency = 1, Parent = box })
 
+	Setters[spec.id] = function(value)
+		State[spec.id] = value
+		box.Text = tostring(value)
+	end
+
 	box.Focused:Connect(function()
 		stroke.Transparency = 0.15
 	end)
@@ -891,7 +971,10 @@ local function buildButton(parent, spec, order)
 		btn.TextColor3 = Theme.TextActive
 	end)
 	btn.Activated:Connect(function()
-		-- Functions are intentionally not implemented yet.
+		local action = Actions[spec.action]
+		if action then
+			pcall(action)
+		end
 		onChange(spec.id, true)
 	end)
 end
@@ -949,8 +1032,8 @@ end
 local function Textbox(id, label, default)
 	return { type = "textbox", id = id, label = label, default = default }
 end
-local function Button(id, label)
-	return { type = "button", id = id, label = label }
+local function Button(id, label, action)
+	return { type = "button", id = id, label = label, action = action }
 end
 local function Note(label)
 	return { type = "note", label = label }
@@ -1103,11 +1186,11 @@ local MENU = {
 		columns = {
 			{
 				{ title = "Functions", controls = {
-					Button("functions.reset", "Reset Settings"),
-					Button("functions.restart", "Restart"),
-					Button("functions.exit", "Exit"),
-					Button("functions.copy", "Copy Script Page"),
-					Note("All functions are disabled for now. The menu only stores values in State."),
+					Button("functions.reset", "Reset Settings", "reset"),
+					Button("functions.restart", "Restart", "restart"),
+					Button("functions.exit", "Exit", "exit"),
+					Button("functions.copy", "Copy Script Page", "copy"),
+					Note("Changes are applied instantly. Right Shift toggles the menu."),
 				} },
 			},
 		},
@@ -1445,6 +1528,9 @@ for _, tabSpec in ipairs(MENU) do
 
 			local order = 2
 			for _, ctrl in ipairs(section.controls) do
+				if ctrl.id ~= nil and ctrl.default ~= nil then
+					Defaults[ctrl.id] = ctrl.default
+				end
 				local builder = BUILDERS[ctrl.type]
 				if builder then
 					builder(card, ctrl, order)
@@ -1458,6 +1544,880 @@ for _, tabSpec in ipairs(MENU) do
 end
 
 selectTab(MENU[1].id)
+
+--// Visual layer (ScreenGui based - works in Studio and in executors)
+
+local visualGui = create("ScreenGui", {
+	Name = "AirHubVisuals",
+	IgnoreGuiInset = true,
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	DisplayOrder = 99,
+	Parent = PlayerGui,
+})
+
+local layer = create("Frame", {
+	Name = "Layer",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Size = UDim2.fromScale(1, 1),
+	Position = UDim2.fromOffset(0, 0),
+	Parent = visualGui,
+})
+
+local WHITE = Color3.fromRGB(255, 255, 255)
+local BLACK = Color3.fromRGB(0, 0, 0)
+
+local function newLine(parent, name)
+	return create("Frame", {
+		Name = name or "Line",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = WHITE,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 2,
+		Parent = parent,
+	})
+end
+
+local function setLine(f, from, to, color, transparency, thickness)
+	local dx, dy = to.X - from.X, to.Y - from.Y
+	local length = math.sqrt(dx * dx + dy * dy)
+	if length < 0.5 then
+		f.Visible = false
+		return
+	end
+	f.Position = UDim2.fromOffset((from.X + to.X) * 0.5, (from.Y + to.Y) * 0.5)
+	f.Size = UDim2.fromOffset(length, thickness)
+	f.Rotation = math.deg(math.atan2(dy, dx))
+	f.BackgroundColor3 = color
+	f.BackgroundTransparency = transparency
+	f.Visible = true
+end
+
+local function newBox(parent, name)
+	local f = create("Frame", {
+		Name = name or "Box",
+		BackgroundColor3 = WHITE,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 2,
+		Parent = parent,
+	})
+	local stroke = create("UIStroke", { Color = WHITE, Thickness = 1, Transparency = 0, Parent = f })
+	return f, stroke
+end
+
+local function setBox(f, stroke, pos, size, color, transparency, thickness, filled)
+	f.Position = UDim2.fromOffset(pos.X, pos.Y)
+	f.Size = UDim2.fromOffset(size.X, size.Y)
+	f.BackgroundColor3 = color
+	if filled then
+		f.BackgroundTransparency = transparency
+		stroke.Transparency = 1
+	else
+		f.BackgroundTransparency = 1
+		stroke.Color = color
+		stroke.Thickness = thickness
+		stroke.Transparency = transparency
+	end
+	f.Visible = true
+end
+
+local function newCircle(parent, name)
+	local f = create("Frame", {
+		Name = name or "Circle",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		BackgroundColor3 = WHITE,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 2,
+		Parent = parent,
+	})
+	create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = f })
+	local stroke = create("UIStroke", { Color = WHITE, Thickness = 1, Transparency = 0, Parent = f })
+	return f, stroke
+end
+
+local function setCircle(f, stroke, center, radius, color, transparency, thickness, filled)
+	if radius <= 0 then
+		f.Visible = false
+		return
+	end
+	f.Position = UDim2.fromOffset(center.X, center.Y)
+	f.Size = UDim2.fromOffset(radius * 2, radius * 2)
+	f.BackgroundColor3 = color
+	f.BackgroundTransparency = filled and transparency or 1
+	stroke.Color = color
+	stroke.Thickness = thickness
+	stroke.Transparency = filled and 1 or transparency
+	f.Visible = true
+end
+
+local function newText(parent, name)
+	return create("TextLabel", {
+		Name = name or "Text",
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 14,
+		TextColor3 = WHITE,
+		TextStrokeColor3 = BLACK,
+		TextStrokeTransparency = 1,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextYAlignment = Enum.TextYAlignment.Bottom,
+		AnchorPoint = Vector2.new(0.5, 1),
+		Size = UDim2.fromOffset(420, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		Visible = false,
+		ZIndex = 3,
+		Parent = parent,
+	})
+end
+
+local function setTextLabel(lbl, pos, text, color, transparency, size, outline, outlineColor, font)
+	lbl.Text = text
+	lbl.TextColor3 = color
+	lbl.TextTransparency = transparency
+	lbl.TextSize = size
+	lbl.Font = font
+	lbl.Position = UDim2.fromOffset(pos.X, pos.Y)
+	lbl.TextStrokeColor3 = outlineColor
+	lbl.TextStrokeTransparency = outline and 0.25 or 1
+	lbl.Visible = true
+end
+
+local fovCircle, fovStroke = newCircle(layer, "FOVCircle")
+fovCircle.ZIndex = 4
+
+local crossLines = {
+	newLine(layer, "CrossLeft"),
+	newLine(layer, "CrossRight"),
+	newLine(layer, "CrossTop"),
+	newLine(layer, "CrossBottom"),
+}
+for _, line in ipairs(crossLines) do
+	line.ZIndex = 4
+end
+
+local crossDot, crossDotStroke = newCircle(layer, "CrossDot")
+crossDot.ZIndex = 4
+
+--// Per-player visuals
+
+local MAIN_CHAM_PARTS = {
+	Head = true, Torso = true, ["Left Arm"] = true, ["Right Arm"] = true, ["Left Leg"] = true, ["Right Leg"] = true,
+	UpperTorso = true, LowerTorso = true,
+	LeftUpperArm = true, LeftLowerArm = true, LeftHand = true,
+	RightUpperArm = true, RightLowerArm = true, RightHand = true,
+	LeftUpperLeg = true, LeftLowerLeg = true, LeftFoot = true,
+	RightUpperLeg = true, RightLowerLeg = true, RightFoot = true,
+}
+
+local playerVisuals = {}
+
+local function newChamFrame()
+	local f = create("Frame", {
+		Name = "Cham",
+		BackgroundColor3 = WHITE,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 1,
+		Parent = layer,
+	})
+	local s = create("UIStroke", { Color = WHITE, Thickness = 1, Transparency = 0, Parent = f })
+	return { f = f, s = s }
+end
+
+local function getVisuals(player)
+	local v = playerVisuals[player]
+	if not v then
+		local box, boxStroke = newBox(layer, "Box")
+		local headDot, headDotStroke = newCircle(layer, "HeadDot")
+		local hbOutline, hbStroke = newBox(layer, "HealthBarOutline")
+		local hbFill = create("Frame", {
+			Name = "HealthBarFill",
+			BackgroundColor3 = WHITE,
+			BorderSizePixel = 0,
+			Visible = false,
+			ZIndex = 2,
+			Parent = layer,
+		})
+		v = {
+			esp = newText(layer, "ESP"),
+			box = box,
+			boxStroke = boxStroke,
+			boxLines = {
+				newLine(layer, "BoxLine1"),
+				newLine(layer, "BoxLine2"),
+				newLine(layer, "BoxLine3"),
+				newLine(layer, "BoxLine4"),
+			},
+			tracer = newLine(layer, "Tracer"),
+			headDot = headDot,
+			headDotStroke = headDotStroke,
+			hbOutline = hbOutline,
+			hbStroke = hbStroke,
+			hbFill = hbFill,
+			chams = {},
+		}
+		playerVisuals[player] = v
+	end
+	return v
+end
+
+local function hidePlayerVisuals(v)
+	v.esp.Visible = false
+	v.box.Visible = false
+	for _, l in ipairs(v.boxLines) do
+		l.Visible = false
+	end
+	v.tracer.Visible = false
+	v.headDot.Visible = false
+	v.hbOutline.Visible = false
+	v.hbFill.Visible = false
+	for _, c in ipairs(v.chams) do
+		c.f.Visible = false
+	end
+end
+
+local function destroyVisualsFor(player)
+	local v = playerVisuals[player]
+	if not v then
+		return
+	end
+	playerVisuals[player] = nil
+	v.esp:Destroy()
+	v.box:Destroy()
+	for _, l in ipairs(v.boxLines) do
+		l:Destroy()
+	end
+	v.tracer:Destroy()
+	v.headDot:Destroy()
+	v.hbOutline:Destroy()
+	v.hbFill:Destroy()
+	for _, c in ipairs(v.chams) do
+		c.f:Destroy()
+	end
+end
+
+local function resetVisuals()
+	local list = {}
+	for player in pairs(playerVisuals) do
+		list[#list + 1] = player
+	end
+	for _, player in ipairs(list) do
+		destroyVisualsFor(player)
+	end
+	fovCircle.Visible = false
+	for _, l in ipairs(crossLines) do
+		l.Visible = false
+	end
+	crossDot.Visible = false
+end
+
+connect(Players.PlayerRemoving, function(player)
+	destroyVisualsFor(player)
+end)
+
+--// Aimbot
+
+local aimLocked = nil
+local aimLockDistance = 0
+local aimOriginalSensitivity = UserInputService.MouseDeltaSensitivity
+local aimTween = nil
+
+function cancelLock()
+	aimLocked = nil
+	if aimTween then
+		pcall(function()
+			aimTween:Cancel()
+		end)
+		aimTween = nil
+	end
+	if aimOriginalSensitivity ~= nil then
+		UserInputService.MouseDeltaSensitivity = aimOriginalSensitivity
+	end
+end
+
+local function getHotkeyTarget()
+	local key = State["aimbot.hotkey"]
+	if type(key) ~= "string" or key == "" then
+		return nil, nil
+	end
+	if #key == 1 then
+		local ok, item = pcall(function()
+			return Enum.KeyCode[string.upper(key)]
+		end)
+		if ok and item then
+			return "KeyCode", item
+		end
+		return nil, nil
+	end
+	local ok1, uit = pcall(function()
+		return Enum.UserInputType[key]
+	end)
+	if ok1 and uit then
+		return "UserInputType", uit
+	end
+	local ok2, kc = pcall(function()
+		return Enum.KeyCode[key]
+	end)
+	if ok2 and kc then
+		return "KeyCode", kc
+	end
+	return nil, nil
+end
+
+local function hotkeyMatches(input)
+	local kind, item = getHotkeyTarget()
+	if not kind then
+		return false
+	end
+	if kind == "KeyCode" then
+		return input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == item
+	end
+	return input.UserInputType == item
+end
+
+local function updateAim(cam, mouse)
+	if not (aimRunning and State["aimbot.enabled"]) then
+		return
+	end
+
+	local lockPart = State["aimbot.lockPart"]
+	local required = State["aimbot.fovEnabled"] and State["aimbot.fovAmount"] or 2000
+
+	if not aimLocked then
+		aimLockDistance = required
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= LocalPlayer and p.Character then
+				local char = p.Character
+				local part = char:FindFirstChild(lockPart)
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if part and hum then
+					local ok = true
+					if State["aimbot.teamCheck"] and p.TeamColor == LocalPlayer.TeamColor then
+						ok = false
+					end
+					if ok and State["aimbot.aliveCheck"] and hum.Health <= 0 then
+						ok = false
+					end
+					if ok and State["aimbot.wallCheck"] then
+						local callOk, obscuring = pcall(function()
+							return cam:GetPartsObscuringTarget({ part.Position }, char:GetDescendants())
+						end)
+						if callOk and obscuring and #obscuring > 0 then
+							ok = false
+						end
+					end
+					if ok then
+						local screen, onScreen = cam:WorldToViewportPoint(part.Position)
+						if onScreen then
+							local dist = (mouse - Vector2.new(screen.X, screen.Y)).Magnitude
+							if dist < aimLockDistance then
+								aimLockDistance = dist
+								aimLocked = p
+							end
+						end
+					end
+				end
+			end
+		end
+	else
+		local char = aimLocked.Character
+		local part = char and char:FindFirstChild(lockPart)
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not part or not hum or (State["aimbot.aliveCheck"] and hum.Health <= 0) then
+			cancelLock()
+		else
+			local screen = cam:WorldToViewportPoint(part.Position)
+			local dist = (mouse - Vector2.new(screen.X, screen.Y)).Magnitude
+			if dist > aimLockDistance then
+				cancelLock()
+			end
+		end
+	end
+
+	if aimLocked and aimLocked.Character then
+		local part = aimLocked.Character:FindFirstChild(lockPart)
+		if part then
+			if State["aimbot.thirdPerson"] and mousemoverel then
+				local vec = cam:WorldToViewportPoint(part.Position)
+				mousemoverel((vec.X - mouse.X) * State["aimbot.thirdPersonSensitivity"], (vec.Y - mouse.Y) * State["aimbot.thirdPersonSensitivity"])
+			else
+				local sens = State["aimbot.sensitivity"]
+				if sens > 0 then
+					if aimTween then
+						pcall(function()
+							aimTween:Cancel()
+						end)
+					end
+					aimTween = TweenService:Create(cam, TweenInfo.new(sens, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
+						CFrame = CFrame.new(cam.CFrame.Position, part.Position),
+					})
+					aimTween:Play()
+				else
+					cam.CFrame = CFrame.new(cam.CFrame.Position, part.Position)
+				end
+				UserInputService.MouseDeltaSensitivity = 0
+			end
+		end
+	end
+end
+
+local function updateFovCircle(mouse)
+	if State["aimbot.enabled"] and State["aimbot.fovEnabled"] and State["aimbot.fovVisible"] then
+		local color = aimLocked and State["aimbot.fovLockedColor"] or State["aimbot.fovColor"]
+		setCircle(fovCircle, fovStroke, mouse, State["aimbot.fovAmount"], color, State["aimbot.fovTransparency"], State["aimbot.fovThickness"], State["aimbot.fovFilled"])
+	else
+		fovCircle.Visible = false
+	end
+end
+
+--// Crosshair
+
+local function updateCrosshair(vp, mouse)
+	if State["crosshair.enabled"] then
+		local axisX, axisY
+		if State["crosshair.position"] == "Center" then
+			axisX, axisY = vp.X * 0.5, vp.Y * 0.5
+		else
+			axisX, axisY = mouse.X, mouse.Y
+		end
+		local rot = math.rad(State["crosshair.rotation"])
+		local gap = State["crosshair.gapSize"]
+		local size = State["crosshair.size"]
+		local thickness = State["crosshair.thickness"]
+		local color = State["crosshair.color"]
+		local transparency = State["crosshair.transparency"]
+		local cosR, sinR = math.cos(rot), math.sin(rot)
+		local cosN, sinN = math.cos(-rot), math.sin(-rot)
+
+		setLine(crossLines[1], Vector2.new(axisX - cosR * gap, axisY - sinR * gap), Vector2.new(axisX - cosR * (size + gap), axisY - sinR * (size + gap)), color, transparency, thickness)
+		setLine(crossLines[2], Vector2.new(axisX + cosR * gap, axisY + sinR * gap), Vector2.new(axisX + cosR * (size + gap), axisY + sinR * (size + gap)), color, transparency, thickness)
+		setLine(crossLines[3], Vector2.new(axisX - sinN * gap, axisY - cosN * gap), Vector2.new(axisX - sinN * (size + gap), axisY - cosN * (size + gap)), color, transparency, thickness)
+		setLine(crossLines[4], Vector2.new(axisX + sinN * gap, axisY + cosN * gap), Vector2.new(axisX + sinN * (size + gap), axisY + cosN * (size + gap)), color, transparency, thickness)
+
+		if State["crosshair.centerDot"] then
+			setCircle(crossDot, crossDotStroke, Vector2.new(axisX, axisY), State["crosshair.centerDotSize"], State["crosshair.centerDotColor"], State["crosshair.centerDotTransparency"], 1, State["crosshair.centerDotFilled"])
+		else
+			crossDot.Visible = false
+		end
+	else
+		for i = 1, 4 do
+			crossLines[i].Visible = false
+		end
+		crossDot.Visible = false
+	end
+end
+
+--// Wall Hack (ESP / Boxes / Chams / Tracers / Head Dots / Health Bars)
+
+local FONT_MAP = {
+	UI = Enum.Font.GothamMedium,
+	System = Enum.Font.SourceSans,
+	Plex = Enum.Font.Roboto,
+	Monospace = Enum.Font.Code,
+}
+
+local function updatePlayers(cam, vp, mouse)
+	if not State["wallhack.enabled"] then
+		for _, v in pairs(playerVisuals) do
+			hidePlayerVisuals(v)
+		end
+		return
+	end
+
+	local espOn = State["esp.enabled"] == true
+	local boxesOn = State["boxes.enabled"] == true
+	local tracersOn = State["tracers.enabled"] == true
+	local headDotsOn = State["headdots.enabled"] == true
+	local healthBarsOn = State["healthbar.enabled"] == true
+	local chamsOn = State["chams.enabled"] == true
+	local boxType3D = State["boxes.type"] == "3D"
+
+	local localChar = LocalPlayer.Character
+	local localRoot = localChar and localChar:FindFirstChild("HumanoidRootPart")
+	local localPos = localRoot and localRoot.Position
+
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer then
+			local v = playerVisuals[p]
+			local char = p.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			local head = char and char:FindFirstChild("Head")
+			if not (char and hum and root and head) then
+				if v then
+					hidePlayerVisuals(v)
+				end
+			else
+				local pass = true
+				if State["wallhack.aliveCheck"] and hum.Health <= 0 then
+					pass = false
+				end
+				if pass and State["wallhack.teamCheck"] and p.TeamColor == LocalPlayer.TeamColor then
+					pass = false
+				end
+				if not pass then
+					if v then
+						hidePlayerVisuals(v)
+					end
+				else
+					v = v or getVisuals(p)
+					local rootScreen, rootOnScreen = cam:WorldToViewportPoint(root.Position)
+					local headScreen, headOnScreen = cam:WorldToViewportPoint(head.Position)
+					if not rootOnScreen then
+						hidePlayerVisuals(v)
+					else
+						--// ESP text
+						if espOn and headOnScreen then
+							local tool = char:FindFirstChildOfClass("Tool")
+							local name = (p.DisplayName == p.Name) and p.Name or (p.DisplayName .. " {" .. p.Name .. "}")
+							local content = ""
+							if State["esp.displayName"] then
+								content = name
+							end
+							if State["esp.displayHealth"] then
+								content = "(" .. tostring(math.floor(hum.Health)) .. ")" .. (State["esp.displayName"] and " " or "") .. content
+							end
+							if State["esp.displayDistance"] then
+								local dist = 0
+								if localPos then
+									dist = math.floor((root.Position - localPos).Magnitude)
+								end
+								content = content .. " [" .. tostring(dist) .. "]"
+							end
+							local text = (tool and ("[" .. tool.Name .. "]\n") or "") .. content
+							setTextLabel(v.esp, Vector2.new(headScreen.X, headScreen.Y - State["esp.offset"] - (tool and 10 or 0)), text, State["esp.textColor"], State["esp.textTransparency"], State["esp.textSize"], State["esp.outline"], State["esp.outlineColor"], FONT_MAP[State["esp.textFont"]] or Enum.Font.GothamMedium)
+						else
+							v.esp.Visible = false
+						end
+
+						--// Box
+						if boxesOn then
+							local color = State["boxes.color"]
+							local transparency = State["boxes.transparency"]
+							local thickness = State["boxes.thickness"]
+							if boxType3D then
+								v.box.Visible = false
+								local size = root.Size * State["boxes.increase"]
+								local cf = root.CFrame
+								local tl = cam:WorldToViewportPoint((cf * CFrame.new(size.X, size.Y, 0)).Position)
+								local tr = cam:WorldToViewportPoint((cf * CFrame.new(-size.X, size.Y, 0)).Position)
+								local bl = cam:WorldToViewportPoint((cf * CFrame.new(size.X, -size.Y - 0.5, 0)).Position)
+								local br = cam:WorldToViewportPoint((cf * CFrame.new(-size.X, -size.Y - 0.5, 0)).Position)
+								if tl.Z > 0 and tr.Z > 0 and bl.Z > 0 and br.Z > 0 then
+									setLine(v.boxLines[1], Vector2.new(tl.X, tl.Y), Vector2.new(tr.X, tr.Y), color, transparency, thickness)
+									setLine(v.boxLines[2], Vector2.new(tr.X, tr.Y), Vector2.new(br.X, br.Y), color, transparency, thickness)
+									setLine(v.boxLines[3], Vector2.new(bl.X, bl.Y), Vector2.new(tl.X, tl.Y), color, transparency, thickness)
+									setLine(v.boxLines[4], Vector2.new(br.X, br.Y), Vector2.new(bl.X, bl.Y), color, transparency, thickness)
+								else
+									for i = 1, 4 do
+										v.boxLines[i].Visible = false
+									end
+								end
+							else
+								for i = 1, 4 do
+									v.boxLines[i].Visible = false
+								end
+								local headOff = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 0.5, 0))
+								local legsOff = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3, 0))
+								local width = 2000 / rootScreen.Z
+								local height = headOff.Y - legsOff.Y
+								if height < 1 then
+									height = 1
+								end
+								setBox(v.box, v.boxStroke, Vector2.new(rootScreen.X - width * 0.5, rootScreen.Y - height * 0.5), Vector2.new(width, height), color, transparency, thickness, State["boxes.filled"])
+							end
+						else
+							v.box.Visible = false
+							for i = 1, 4 do
+								v.boxLines[i].Visible = false
+							end
+						end
+
+						--// Tracer
+						if tracersOn then
+							local from
+							local startFrom = State["tracers.startFrom"]
+							if startFrom == "Center" then
+								from = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+							elseif startFrom == "Mouse" then
+								from = Vector2.new(mouse.X, mouse.Y)
+							else
+								from = Vector2.new(vp.X * 0.5, vp.Y)
+							end
+							local toPoint
+							if boxType3D then
+								toPoint = cam:WorldToViewportPoint((root.CFrame * CFrame.new(0, -root.Size.Y - 0.5, 0)).Position)
+							else
+								toPoint = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 2.5, 0))
+							end
+							if toPoint.Z > 0 then
+								setLine(v.tracer, from, Vector2.new(toPoint.X, toPoint.Y), State["tracers.color"], State["tracers.transparency"], State["tracers.thickness"])
+							else
+								v.tracer.Visible = false
+							end
+						else
+							v.tracer.Visible = false
+						end
+
+						--// Head dot
+						if headDotsOn and headOnScreen then
+							local top = cam:WorldToViewportPoint((head.CFrame * CFrame.new(0, head.Size.Y * 0.5, 0)).Position)
+							local bottom = cam:WorldToViewportPoint((head.CFrame * CFrame.new(0, -head.Size.Y * 0.5, 0)).Position)
+							local radius = math.abs(top.Y - bottom.Y) - 3
+							if radius < 1 then
+								radius = 1
+							end
+							setCircle(v.headDot, v.headDotStroke, Vector2.new(headScreen.X, headScreen.Y), radius, State["headdots.color"], State["headdots.transparency"], State["headdots.thickness"], State["headdots.filled"])
+						else
+							v.headDot.Visible = false
+						end
+
+						--// Health bar
+						if healthBarsOn and rootScreen.Z > 0 then
+							local frac = 0
+							if hum.MaxHealth > 0 then
+								frac = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
+							end
+							local r = 255 - math.floor(frac * 255)
+							local g = math.floor(frac * 255)
+							local b = math.clamp(math.floor(State["healthbar.blue"]), 0, 255)
+							local fillColor = Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), b)
+							local hbSize = State["healthbar.size"]
+							local offset = State["healthbar.offset"]
+							local posType = State["healthbar.position"]
+							local outlinePos, outlineSize, fillPos, fillSize
+							if posType == "Top" or posType == "Bottom" then
+								local w = 2000 / rootScreen.Z
+								outlineSize = Vector2.new(w, hbSize)
+								if posType == "Top" then
+									outlinePos = Vector2.new(rootScreen.X - w * 0.5, rootScreen.Y - w * 0.5 - offset)
+								else
+									outlinePos = Vector2.new(rootScreen.X - w * 0.5, rootScreen.Y + w * 0.5 + offset)
+								end
+								fillPos = outlinePos
+								fillSize = Vector2.new(w * frac, hbSize)
+							else
+								local h = 2500 / rootScreen.Z
+								local sideX
+								if posType == "Left" then
+									local side = cam:WorldToViewportPoint((root.CFrame * CFrame.new(root.Size.X, root.Size.Y * 0.5, 0)).Position)
+									sideX = side.X - offset
+								else
+									local side = cam:WorldToViewportPoint((root.CFrame * CFrame.new(-root.Size.X, root.Size.Y * 0.5, 0)).Position)
+									sideX = side.X + offset
+								end
+								outlineSize = Vector2.new(hbSize, h)
+								outlinePos = Vector2.new(sideX, rootScreen.Y - h * 0.5)
+								fillSize = Vector2.new(hbSize, h * frac)
+								fillPos = Vector2.new(outlinePos.X, outlinePos.Y + h - h * frac)
+							end
+							v.hbOutline.Position = UDim2.fromOffset(outlinePos.X, outlinePos.Y)
+							v.hbOutline.Size = UDim2.fromOffset(outlineSize.X, outlineSize.Y)
+							v.hbOutline.BackgroundTransparency = 1
+							v.hbOutline.Visible = true
+							v.hbStroke.Color = State["healthbar.outlineColor"]
+							v.hbStroke.Thickness = 2
+							v.hbStroke.Transparency = State["healthbar.transparency"]
+							v.hbFill.Position = UDim2.fromOffset(fillPos.X, fillPos.Y)
+							v.hbFill.Size = UDim2.fromOffset(fillSize.X, fillSize.Y)
+							v.hbFill.BackgroundColor3 = fillColor
+							v.hbFill.BackgroundTransparency = State["healthbar.transparency"]
+							v.hbFill.Visible = true
+						else
+							v.hbOutline.Visible = false
+							v.hbFill.Visible = false
+						end
+
+						--// Chams (per body part, screen-space bounding boxes)
+						if chamsOn then
+							local parts = {}
+							for _, d in ipairs(char:GetDescendants()) do
+								if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" and d.Transparency < 1 then
+									parts[#parts + 1] = d
+								end
+							end
+							if not State["chams.entireBody"] then
+								local filtered = {}
+								for _, part in ipairs(parts) do
+									if MAIN_CHAM_PARTS[part.Name] then
+										filtered[#filtered + 1] = part
+									end
+								end
+								if #filtered > 0 then
+									parts = filtered
+								end
+							end
+							local ci = 0
+							local chamColor = State["chams.color"]
+							local chamTransparency = State["chams.transparency"]
+							local chamFilled = State["chams.filled"]
+							local chamThickness = State["chams.thickness"]
+							for _, part in ipairs(parts) do
+								local cf, half = part.CFrame, part.Size * 0.5
+								local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
+								local okAll = true
+								for _, sx in ipairs({ -1, 1 }) do
+									for _, sy in ipairs({ -1, 1 }) do
+										for _, sz in ipairs({ -1, 1 }) do
+											local pos = cam:WorldToViewportPoint((cf * CFrame.new(sx * half.X, sy * half.Y, sz * half.Z)).Position)
+											if pos.Z <= 0 then
+												okAll = false
+												break
+											end
+											if pos.X < minX then
+												minX = pos.X
+											end
+											if pos.X > maxX then
+												maxX = pos.X
+											end
+											if pos.Y < minY then
+												minY = pos.Y
+											end
+											if pos.Y > maxY then
+												maxY = pos.Y
+											end
+										end
+										if not okAll then
+											break
+										end
+									end
+									if not okAll then
+										break
+									end
+								end
+								local w, h = maxX - minX, maxY - minY
+								if okAll and w > 1 and h > 1 then
+									ci += 1
+									local c = v.chams[ci]
+									if not c then
+										c = newChamFrame()
+										v.chams[ci] = c
+									end
+									local f = c.f
+									f.Position = UDim2.fromOffset(minX, minY)
+									f.Size = UDim2.fromOffset(w, h)
+									f.BackgroundColor3 = chamColor
+									if chamFilled then
+										f.BackgroundTransparency = chamTransparency
+										c.s.Transparency = 1
+									else
+										f.BackgroundTransparency = 1
+										c.s.Color = chamColor
+										c.s.Thickness = chamThickness
+										c.s.Transparency = chamTransparency
+									end
+									f.Visible = true
+								end
+							end
+							for i = ci + 1, #v.chams do
+								v.chams[i].f.Visible = false
+							end
+						else
+							for _, c in ipairs(v.chams) do
+								c.f.Visible = false
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+--// Render loop
+
+local function render()
+	local cam = workspace.CurrentCamera
+	if not cam then
+		return
+	end
+	local vp = cam.ViewportSize
+	local mouse = UserInputService:GetMouseLocation()
+	updateAim(cam, mouse)
+	updateFovCircle(mouse)
+	updateCrosshair(vp, mouse)
+	updatePlayers(cam, vp, mouse)
+end
+
+-- Bound right after the internal camera update so the aimbot can override
+-- Camera.CFrame reliably (also works in Studio).
+RunService:BindToRenderStep("AirHubUI_Render", Enum.RenderPriority.Camera.Value + 1, function()
+	render()
+end)
+
+--// Aimbot hotkey
+
+connect(UserInputService.InputBegan, function(input, gameProcessed)
+	if gameProcessed then
+		return
+	end
+	if hotkeyMatches(input) then
+		if State["aimbot.toggle"] then
+			aimRunning = not aimRunning
+			if not aimRunning then
+				cancelLock()
+			end
+		else
+			aimRunning = true
+		end
+	end
+end)
+
+connect(UserInputService.InputEnded, function(input)
+	if State["aimbot.toggle"] then
+		return
+	end
+	if hotkeyMatches(input) then
+		aimRunning = false
+		cancelLock()
+	end
+end)
+
+--// Functions tab actions
+
+Actions.reset = function()
+	closePopup()
+	aimRunning = false
+	cancelLock()
+	for id, def in pairs(Defaults) do
+		local setter = Setters[id]
+		if setter then
+			setter(def)
+		else
+			State[id] = def
+		end
+	end
+	onMouseCursorToggle(State["crosshair.mouseCursor"])
+	if visible then
+		forceCursorVisible()
+	end
+end
+
+Actions.restart = function()
+	aimRunning = false
+	cancelLock()
+	resetVisuals()
+end
+
+Actions.exit = function()
+	if api and api.Destroy then
+		api.Destroy()
+	end
+end
+
+Actions.copy = function()
+	local url = "https://github.com/sahabartosh07-cpu/AirHubMenu"
+	if type(setclipboard) == "function" then
+		pcall(setclipboard, url)
+	end
+end
 
 --// Slider dragging
 
@@ -1546,11 +2506,35 @@ function setVisible(v)
 	visible = v and true or false
 	root.Visible = visible
 	blur.Enabled = visible
-	if not visible then
+	if visible then
+		saveMouseState()
+		forceCursorVisible()
+	else
 		closePopup()
 		activeSlider = nil
+		restoreMouseState()
 	end
 end
+
+-- Keep the cursor visible/unlocked while the menu is open even if the game
+-- locks or hides it every frame (e.g. first-person camera / shift-lock).
+RunService:BindToRenderStep("AirHubUI_Cursor", Enum.RenderPriority.Last.Value, function()
+	if visible then
+		forceCursorVisible()
+	end
+end)
+
+-- Sync the "Mouse Cursor" toggle with the current cursor state, then remember
+-- the game's mouse state and show the cursor (menu starts open).
+do
+	local initialCursor = UserInputService.MouseIconEnabled
+	State["crosshair.mouseCursor"] = initialCursor
+	if Setters["crosshair.mouseCursor"] then
+		Setters["crosshair.mouseCursor"](initialCursor)
+	end
+end
+saveMouseState()
+forceCursorVisible()
 
 connect(UserInputService.InputBegan, function(input, gameProcessed)
 	if gameProcessed then
@@ -1563,10 +2547,17 @@ end)
 
 --// Unload / API
 
-local api
-
 local function destroy()
 	closePopup()
+	cancelLock()
+	aimRunning = false
+	pcall(function()
+		RunService:UnbindFromRenderStep("AirHubUI_Cursor")
+	end)
+	pcall(function()
+		RunService:UnbindFromRenderStep("AirHubUI_Render")
+	end)
+	restoreMouseState()
 	for i = #connections, 1, -1 do
 		local conn = connections[i]
 		connections[i] = nil
@@ -1574,6 +2565,10 @@ local function destroy()
 			conn:Disconnect()
 		end)
 	end
+	if visualGui then
+		visualGui:Destroy()
+	end
+	table.clear(playerVisuals)
 	if gui then
 		gui:Destroy()
 	end
