@@ -7,7 +7,8 @@
 	so this is a native Roblox ScreenGui recreation.
 
 	Functions are wired up to the State table: Aimbot, ESP/Boxes/Chams/Tracers/
-	Head Dots/Health Bar, Crosshair and the Functions tab buttons all work.
+	Head Dots/Health Bar, Crosshair, the Rivals tab (Wallbang: shoot through
+	walls) and the Functions tab buttons all work.
 	Visuals are rendered with a ScreenGui layer, so the script works both in
 	Roblox Studio and in executors.
 
@@ -20,6 +21,7 @@ local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -124,6 +126,7 @@ local aimRunning = false
 local cancelLock
 local onMouseCursorToggle
 local scheduleSave
+local resetWallbang
 
 local function onChange(id, value)
 	if id == "aimbot.enabled" and not value then
@@ -139,6 +142,9 @@ local function onChange(id, value)
 	end
 	if id == "crosshair.mouseCursor" and onMouseCursorToggle then
 		onMouseCursorToggle(value)
+	end
+	if id == "rivals.wallbang" and not value and resetWallbang then
+		resetWallbang()
 	end
 	if scheduleSave then
 		scheduleSave()
@@ -1106,7 +1112,7 @@ local BUILDERS = {
 	note = buildNote,
 }
 
---// Menu definition (same tabs, sections and controls as AirHub)
+--// Menu definition (AirHub tabs + a separate Rivals tab with Wallbang)
 
 local LOCK_PARTS = {
 	"Head", "HumanoidRootPart", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg",
@@ -1278,6 +1284,37 @@ local MENU = {
 					Slider("crosshair.centerDotSize", "Center Dot Size", 1, 6, 1, 0),
 					Slider("crosshair.centerDotTransparency", "Center Dot Transparency", 0, 1, 1, 2),
 					Toggle("crosshair.centerDotFilled", "Center Dot Filled", true),
+				} },
+			},
+		},
+	},
+	{
+		id = "rivals",
+		title = "Rivals",
+		group = "Rivals",
+		columns = {
+			{
+				{ title = "Wallbang", controls = {
+					Toggle("rivals.wallbang", "Enabled", false),
+					Toggle("rivals.aimThroughWalls", "Aim Through Walls", true),
+					Toggle("rivals.autoFire", "Auto Fire", true),
+					Toggle("rivals.raycastBypass", "Raycast Bypass", true),
+					Slider("rivals.fireRate", "Fire Rate (ms)", 30, 1000, 100, 0),
+					Slider("rivals.fov", "FOV", 20, 600, 250, 0),
+					Slider("rivals.maxDistance", "Max Distance", 50, 2000, 1000, 0),
+				} },
+				{ title = "Checks", controls = {
+					Toggle("rivals.teamCheck", "Team Check", false),
+					Toggle("rivals.aliveCheck", "Alive Check", true),
+				} },
+			},
+			{
+				{ title = "Target", controls = {
+					Dropdown("rivals.lockPart", "Lock Part", LOCK_PARTS, "Head"),
+				} },
+				{ title = "Info", controls = {
+					Note("Wallbang: auto-aims and fires at enemies behind walls."),
+					Note("Raycast Bypass hooks Rivals' Utility.Raycast (executor)."),
 				} },
 			},
 		},
@@ -2014,7 +2051,7 @@ local function updateAim(cam, mouse, vp)
 					if ok and State["aimbot.aliveCheck"] and hum.Health <= 0 then
 						ok = false
 					end
-					if ok and State["aimbot.wallCheck"] then
+					if ok and State["aimbot.wallCheck"] and not (State["rivals.wallbang"] and State["rivals.aimThroughWalls"]) then
 						local callOk, obscuring = pcall(function()
 							return cam:GetPartsObscuringTarget({ part.Position }, char:GetDescendants())
 						end)
@@ -2101,6 +2138,387 @@ local function updateFovCircle(mouse)
 		setCircle(fovCircle, fovStroke, mouse, State["aimbot.fovAmount"], color, State["aimbot.fovTransparency"], State["aimbot.fovThickness"], State["aimbot.fovFilled"])
 	else
 		fovCircle.Visible = false
+	end
+end
+
+--// Rivals: Wallbang (shoot through walls)
+
+local wallbangTarget = nil -- { player, character, part }
+local wallbangLastFire = 0
+local wallbangNextHookAttempt = 0
+local wallbangHooksBusy = false
+local wallbangHooksWanted = false
+local wallbangUtilityHooked = false
+local wallbangNamecallHooked = false
+local wallbangOriginalUtilRaycast = nil
+local wallbangOldNamecall = nil
+local wallbangFighterCtrl = nil
+local wallbangFighterCtrlInst = nil
+local wallbangMouseDown = false
+
+local function aimbotIsAiming()
+	return State["aimbot.enabled"] == true and (State["aimbot.toggle"] == true or aimRunning)
+end
+
+local function getCharacterFromPart(inst)
+	local node = inst
+	for _ = 1, 6 do
+		if not node or node == workspace then
+			break
+		end
+		if node:FindFirstChildOfClass("Humanoid") then
+			return node
+		end
+		node = node.Parent
+	end
+	return nil
+end
+
+local function wallbangIsLocalOrigin(origin)
+	local char = LocalPlayer.Character
+	if not char then
+		return false
+	end
+	local head = char:FindFirstChild("Head")
+	local root = char:FindFirstChild("HumanoidRootPart")
+	local cam = workspace.CurrentCamera
+	local function near(pos)
+		return pos ~= nil and (origin - pos).Magnitude <= 25
+	end
+	return near(head and head.Position) or near(root and root.Position) or (cam ~= nil and near(cam.CFrame.Position))
+end
+
+local function wallbangBypassActive()
+	if not wallbangHooksWanted or State["rivals.wallbang"] ~= true or State["rivals.raycastBypass"] ~= true then
+		return false
+	end
+	local tgt = wallbangTarget
+	return tgt ~= nil and tgt.character ~= nil and tgt.part ~= nil and tgt.character.Parent ~= nil and tgt.part.Parent ~= nil
+end
+
+-- Rivals weapon hitscan goes through ReplicatedStorage.Modules.Utility:Raycast(
+-- origin, targetPos, distance, whitelist, filterType). When Wallbang is on we
+-- redirect that cast at the current target with an Include filter containing
+-- only the target's character, so geometry between us and the target is ignored.
+-- A guarded __namecall Raycast hook covers weapons that call Workspace:Raycast directly.
+local function installWallbangHooks()
+	local function wrap(fn)
+		if type(newcclosure) == "function" then
+			local ok, wrapped = pcall(newcclosure, fn)
+			if ok then
+				return wrapped
+			end
+		end
+		return fn
+	end
+
+	if not wallbangUtilityHooked and type(hookfunction) == "function" then
+		local mods = ReplicatedStorage:FindFirstChild("Modules")
+		local utilityInst = mods and mods:FindFirstChild("Utility")
+		if utilityInst then
+			local okReq, util = pcall(require, utilityInst)
+			if okReq and type(util) == "table" and type(util.Raycast) == "function" then
+				local original = util.Raycast
+				local hookFn = wrap(function(self, origin, targetPos, distance, filter, filterType, ...)
+					if not wallbangBypassActive() then
+						return original(self, origin, targetPos, distance, filter, filterType, ...)
+					end
+					local tgt = wallbangTarget
+					if typeof(origin) ~= "Vector3" or typeof(targetPos) ~= "Vector3" then
+						return original(self, origin, targetPos, distance, filter, filterType, ...)
+					end
+					local okPos, toTarget = pcall(function()
+						return tgt.part.Position - origin
+					end)
+					if not okPos or typeof(toTarget) ~= "Vector3" then
+						return original(self, origin, targetPos, distance, filter, filterType, ...)
+					end
+					local dir = targetPos - origin
+					local maxD = tonumber(distance) or dir.Magnitude
+					if dir.Magnitude < 0.01 or toTarget.Magnitude < 0.01
+						or dir.Unit:Dot(toTarget.Unit) < 0.8
+						or toTarget.Magnitude > maxD + 2 then
+						return original(self, origin, targetPos, distance, filter, filterType, ...)
+					end
+					local first = original(self, origin, targetPos, distance, filter, filterType, ...)
+					if first and first.Instance and getCharacterFromPart(first.Instance) then
+						return first
+					end
+					local wl = { tgt.character }
+					local okCast, redirected = pcall(original, self, origin, tgt.part.Position, maxD, wl, Enum.RaycastFilterType.Include)
+					if okCast and redirected and redirected.Instance and getCharacterFromPart(redirected.Instance) then
+						return redirected
+					end
+					return first
+				end)
+				local okHook, hooked = pcall(hookfunction, original, hookFn)
+				if okHook then
+					wallbangOriginalUtilRaycast = original
+					if hooked ~= nil then
+						util.Raycast = hooked
+					end
+					wallbangUtilityHooked = true
+				end
+			end
+		end
+	end
+
+	if not wallbangNamecallHooked and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
+		local okHook, oldNamecall = pcall(function()
+			local old
+			old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
+				local method = getnamecallmethod()
+				if method ~= "Raycast" or self ~= workspace or not wallbangBypassActive() then
+					return old(self, ...)
+				end
+				if type(checkcaller) == "function" and checkcaller() then
+					return old(self, ...)
+				end
+				local origin, dir = ...
+				local tgt = wallbangTarget
+				if typeof(origin) ~= "Vector3" or typeof(dir) ~= "Vector3" or not wallbangIsLocalOrigin(origin) then
+					return old(self, ...)
+				end
+				local okPos, toTarget = pcall(function()
+					return tgt.part.Position - origin
+				end)
+				if not okPos or typeof(toTarget) ~= "Vector3" then
+					return old(self, ...)
+				end
+				if dir.Magnitude < 0.01 or toTarget.Magnitude < 0.01
+					or dir.Unit:Dot(toTarget.Unit) < 0.8
+					or toTarget.Magnitude > dir.Magnitude + 2 then
+					return old(self, ...)
+				end
+				local result = old(self, ...)
+				if result and result.Instance and getCharacterFromPart(result.Instance) then
+					return result
+				end
+				local newParams = RaycastParams.new()
+				newParams.FilterType = Enum.RaycastFilterType.Include
+				newParams.FilterDescendantsInstances = { tgt.character }
+				newParams.IgnoreWater = true
+				pcall(function()
+					newParams.RespectCanCollide = false
+				end)
+				local okCast, redirected = pcall(function()
+					return old(self, origin, toTarget, newParams)
+				end)
+				if okCast and redirected and redirected.Instance and getCharacterFromPart(redirected.Instance) then
+					return redirected
+				end
+				return result
+			end))
+			return old
+		end)
+		if okHook and type(oldNamecall) == "function" then
+			wallbangOldNamecall = oldNamecall
+			wallbangNamecallHooked = true
+		end
+	end
+end
+
+function resetWallbang()
+	wallbangTarget = nil
+	wallbangLastFire = 0
+	if wallbangMouseDown and type(mouse1release) == "function" then
+		pcall(mouse1release)
+	end
+	wallbangMouseDown = false
+end
+
+local function findWallbangTarget(cam, vp)
+	local localChar = LocalPlayer.Character
+	local localHum = localChar and localChar:FindFirstChildOfClass("Humanoid")
+	if not localChar or (localHum and localHum.Health <= 0) then
+		return nil
+	end
+	local lockPart = State["rivals.lockPart"] or "Head"
+	local fov = tonumber(State["rivals.fov"]) or 250
+	local maxDist = tonumber(State["rivals.maxDistance"]) or 1000
+	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	local camPos = cam.CFrame.Position
+	local best = nil
+	local bestScore = math.huge
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p ~= LocalPlayer and p.Character then
+			local char = p.Character
+			local part = char:FindFirstChild(lockPart)
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if part and hum then
+				local ok = true
+				if State["rivals.teamCheck"] and p.TeamColor == LocalPlayer.TeamColor then
+					ok = false
+				end
+				if ok and State["rivals.aliveCheck"] and hum.Health <= 0 then
+					ok = false
+				end
+				if ok then
+					local worldDist = (part.Position - camPos).Magnitude
+					if worldDist <= maxDist then
+						local screen, onScreen = cam:WorldToViewportPoint(part.Position)
+						if onScreen then
+							local screenDist = (center - Vector2.new(screen.X, screen.Y)).Magnitude
+							if screenDist <= fov then
+								local score = screenDist + worldDist * 0.01
+								if score < bestScore then
+									bestScore = score
+									best = { player = p, character = char, part = part }
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+local function getRivalsFighterController()
+	local psc = LocalPlayer:FindFirstChild("PlayerScripts")
+	local ctrls = psc and psc:FindFirstChild("Controllers")
+	local fcInst = ctrls and ctrls:FindFirstChild("FighterController")
+	if not fcInst then
+		return nil
+	end
+	if wallbangFighterCtrl and wallbangFighterCtrlInst == fcInst then
+		return wallbangFighterCtrl
+	end
+	local ok, mod = pcall(require, fcInst)
+	if ok and type(mod) == "table" then
+		wallbangFighterCtrl = mod
+		wallbangFighterCtrlInst = fcInst
+		return mod
+	end
+	return nil
+end
+
+local function tryRivalsFire()
+	local ok, fired = pcall(function()
+		local fctrl = getRivalsFighterController()
+		if not fctrl then
+			return false
+		end
+		local lf = fctrl.LocalFighter
+		if not lf and type(fctrl.GetFighter) == "function" then
+			lf = fctrl:GetFighter(LocalPlayer)
+		end
+		local eq = lf and lf.EquippedItem
+		if not eq or eq._destroyed or eq.IsEquipped == false then
+			return false
+		end
+		if type(eq.Input) == "function" then
+			local okI, did = pcall(function()
+				return eq:Input("StartShooting", false, false)
+			end)
+			if okI and did then
+				return true
+			end
+		end
+		if type(eq.StartShooting) == "function" then
+			local okS = pcall(eq.StartShooting, eq, false, false)
+			if okS then
+				return true
+			end
+		end
+		return false
+	end)
+	return ok and fired == true
+end
+
+local function fireWeapon()
+	if tryRivalsFire() then
+		return true
+	end
+	if type(mouse1click) == "function" then
+		local ok = pcall(mouse1click)
+		if ok then
+			return true
+		end
+	end
+	if type(mouse1press) == "function" and not wallbangMouseDown then
+		wallbangMouseDown = true
+		pcall(mouse1press)
+		task.delay(0.04, function()
+			if type(mouse1release) == "function" then
+				pcall(mouse1release)
+			end
+			wallbangMouseDown = false
+		end)
+		return true
+	end
+	local char = LocalPlayer.Character
+	local tool = char and char:FindFirstChildOfClass("Tool")
+	if tool then
+		local ok = pcall(function()
+			tool:Activate()
+		end)
+		if ok then
+			return true
+		end
+	end
+	return false
+end
+
+local function updateWallbang(cam, vp)
+	if State["rivals.wallbang"] ~= true then
+		if wallbangTarget then
+			resetWallbang()
+		end
+		return
+	end
+
+	if State["rivals.raycastBypass"] then
+		wallbangHooksWanted = true
+		if not (wallbangUtilityHooked and wallbangNamecallHooked) and not wallbangHooksBusy then
+			local now = os.clock()
+			if now >= wallbangNextHookAttempt then
+				wallbangNextHookAttempt = now + 2
+				wallbangHooksBusy = true
+				task.spawn(function()
+					local ok = pcall(installWallbangHooks)
+					wallbangHooksBusy = false
+					if not ok then
+						wallbangNextHookAttempt = os.clock() + 2
+					end
+				end)
+			end
+		end
+	else
+		wallbangHooksWanted = false
+	end
+
+	local target = findWallbangTarget(cam, vp)
+	if aimbotIsAiming() and aimLocked and aimLocked.Character then
+		local lockPart = State["rivals.lockPart"] or "Head"
+		local part = aimLocked.Character:FindFirstChild(lockPart)
+		if part then
+			target = { player = aimLocked, character = aimLocked.Character, part = part }
+		end
+	end
+	wallbangTarget = target
+
+	if not target then
+		wallbangLastFire = 0
+		return
+	end
+
+	local now = os.clock()
+
+	-- Aim the camera straight at the target (overrides the camera module
+	-- because this runs near the end of the render step). If the main aimbot
+	-- is active it already steers the camera, so we leave it alone.
+	if State["rivals.aimThroughWalls"] and not aimbotIsAiming() then
+		cam.CFrame = CFrame.new(cam.CFrame.Position, target.part.Position)
+	end
+
+	if State["rivals.autoFire"] then
+		local interval = math.max(tonumber(State["rivals.fireRate"]) or 100, 10) / 1000
+		if now - wallbangLastFire >= interval then
+			wallbangLastFire = now
+			fireWeapon()
+		end
 	end
 end
 
@@ -2469,6 +2887,7 @@ local function render()
 	local mouse = UserInputService:GetMouseLocation()
 	updateAim(cam, mouse, vp)
 	updateFovCircle(mouse)
+	updateWallbang(cam, vp)
 	updateCrosshair(vp, mouse)
 	updatePlayers(cam, vp, mouse)
 end
@@ -2510,6 +2929,7 @@ Actions.reset = function()
 	closePopup()
 	aimRunning = false
 	cancelLock()
+	resetWallbang()
 	for id, def in pairs(Defaults) do
 		local setter = Setters[id]
 		if setter then
@@ -2530,6 +2950,7 @@ end
 Actions.restart = function()
 	aimRunning = false
 	cancelLock()
+	resetWallbang()
 	resetVisuals()
 end
 
@@ -2682,7 +3103,26 @@ local function destroy()
 	pcall(saveConfig) -- flush the latest settings to disk before unloading
 	closePopup()
 	cancelLock()
+	resetWallbang()
 	aimRunning = false
+	wallbangHooksWanted = false
+	pcall(function()
+		if wallbangOriginalUtilRaycast then
+			local mods = ReplicatedStorage:FindFirstChild("Modules")
+			local utilityInst = mods and mods:FindFirstChild("Utility")
+			if utilityInst then
+				local ok, util = pcall(require, utilityInst)
+				if ok and type(util) == "table" then
+					util.Raycast = wallbangOriginalUtilRaycast
+				end
+			end
+		end
+	end)
+	if wallbangOldNamecall and type(hookmetamethod) == "function" then
+		pcall(function()
+			hookmetamethod(game, "__namecall", wallbangOldNamecall)
+		end)
+	end
 	pcall(function()
 		RunService:UnbindFromRenderStep("AirHubUI_Cursor")
 	end)
