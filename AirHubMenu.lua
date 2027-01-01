@@ -3877,14 +3877,16 @@ local function performFastAttack(char, targets, radius)
 			tool:Activate()
 		end)
 	end
-	if VirtualUser then
-		pcall(function()
-			VirtualUser:CaptureController()
-			VirtualUser:ClickButton1(Vector2.new(1280, 672))
-		end)
-	end
-	if type(mouse1click) == "function" then
-		pcall(mouse1click)
+	if not visible then
+		if VirtualUser then
+			pcall(function()
+				VirtualUser:CaptureController()
+				VirtualUser:ClickButton1(Vector2.new(1280, 672))
+			end)
+		end
+		if type(mouse1click) == "function" then
+			pcall(mouse1click)
+		end
 	end
 end
 
@@ -3932,15 +3934,12 @@ local function handleUltima(now, char, hrp)
 	local height = math.clamp(tonumber(State["farm.ultimaHeight"]) or 20, 5, 150)
 	local radius = math.clamp(tonumber(State["farm.ultimaRadius"]) or 600, 100, 5000)
 	local attackDelay = math.clamp(tonumber(State["farm.ultimaAttackDelay"]) or 80, 30, 1000) / 1000
-
-	local active = detectActiveQuest()
-	local questVisible = isQuestVisible()
 	local desired = getDesiredQuest()
 	if not desired then
 		return
 	end
 
-	-- State: starting a quest (fly -> invoke -> wait for quest)
+	-- Starting a quest: fly to NPC -> invoke StartQuest -> wait for it to register
 	if farmState.ultimaPhase == "fly_npc" or farmState.ultimaPhase == "invoke" or farmState.ultimaPhase == "wait_quest" then
 		local q = farmState.ultimaDesired or desired
 		if farmState.ultimaPhase == "fly_npc" then
@@ -3972,25 +3971,21 @@ local function handleUltima(now, char, hrp)
 			if now < farmState.ultimaWaitUntil then
 				return
 			end
-			local newActive = detectActiveQuest()
-			if newActive or isQuestVisible() then
-				farmState.ultimaPhase = "farm"
-				farmState.ultimaQuestKey = newActive and newActive.label or q.label
-				farmState.ultimaMob = newActive and newActive.mob or q.mob
-				farmState.ultimaKills = 0
-				farmState.ultimaAlive = {}
-				farmState.ultimaReq = getRequiredKills()
-				farmState.ultimaTarget = nil
-				farmState.ultimaAnchor = nil
-				farmState.statusPhase = "ULTIMA farming " .. tostring(farmState.ultimaMob)
-			elseif now - farmState.ultimaLastStart > 2.5 then
-				farmState.ultimaPhase = "fly_npc"
-			end
+			-- Trust the StartQuest call: even if the quest UI is hard to read, farm the requested mob.
+			farmState.ultimaPhase = "farm"
+			farmState.ultimaQuestKey = q.label
+			farmState.ultimaMob = q.mob
+			farmState.ultimaKills = 0
+			farmState.ultimaAlive = {}
+			farmState.ultimaReq = getRequiredKills()
+			farmState.ultimaTarget = nil
+			farmState.ultimaAnchor = nil
+			farmState.statusPhase = "ULTIMA farming " .. tostring(q.mob)
 			return
 		end
 	end
 
-	-- State: quest finished, wait briefly for the UI to hide, then take the next quest
+	-- Quest finished: wait briefly for the UI, then take the next quest
 	if farmState.ultimaPhase == "wait_complete" then
 		if not isQuestVisible() or now >= farmState.ultimaWaitUntil then
 			farmState.ultimaPhase = "fly_npc"
@@ -4000,41 +3995,57 @@ local function handleUltima(now, char, hrp)
 			farmState.ultimaTarget = nil
 			farmState.ultimaAnchor = nil
 			farmState.ultimaQuestKey = nil
+			farmState.ultimaMob = nil
 		end
 		return
 	end
 
-	-- No active quest: start the next one
-	if not questVisible then
-		farmState.ultimaPhase = "fly_npc"
-		farmState.ultimaDesired = desired
-		farmState.ultimaKills = 0
-		farmState.ultimaAlive = {}
-		farmState.ultimaTarget = nil
-		farmState.ultimaAnchor = nil
-		farmState.ultimaQuestKey = nil
-		return
+	-- Idle: adopt the current quest if there is one, otherwise start the best quest for the level
+	if farmState.ultimaPhase == "idle" or not farmState.ultimaMob then
+		local active = detectActiveQuest()
+		if active and isQuestVisible() then
+			farmState.ultimaPhase = "farm"
+			farmState.ultimaQuestKey = active.label
+			farmState.ultimaMob = active.mob
+			farmState.ultimaKills = 0
+			farmState.ultimaAlive = {}
+			farmState.ultimaReq = getRequiredKills()
+			farmState.ultimaTarget = nil
+			farmState.ultimaAnchor = nil
+			farmState.statusPhase = "ULTIMA farming " .. tostring(active.mob)
+		else
+			farmState.ultimaPhase = "fly_npc"
+			farmState.ultimaDesired = desired
+			farmState.ultimaKills = 0
+			farmState.ultimaAlive = {}
+			farmState.ultimaTarget = nil
+			farmState.ultimaAnchor = nil
+			farmState.ultimaQuestKey = nil
+			farmState.ultimaMob = nil
+			return
+		end
 	end
 
-	-- Active quest: sync mob name and kill counter
-	local mobName = active and active.mob or farmState.ultimaMob or desired.mob
-	local questLabel = active and active.label or farmState.ultimaQuestKey or desired.label
-	if farmState.ultimaQuestKey ~= questLabel then
-		farmState.ultimaQuestKey = questLabel
-		farmState.ultimaMob = mobName
+	-- Farm phase
+	local active = detectActiveQuest()
+	if active and isQuestVisible() and active.label ~= farmState.ultimaQuestKey then
+		-- Quest was changed manually while ULTIMA was running: adopt it
+		farmState.ultimaQuestKey = active.label
+		farmState.ultimaMob = active.mob
 		farmState.ultimaKills = 0
 		farmState.ultimaAlive = {}
-		farmState.ultimaTarget = nil
-		farmState.ultimaAnchor = nil
 		farmState.ultimaReq = getRequiredKills()
-		farmState.ultimaPhase = "farm"
+		farmState.ultimaTarget = nil
+		farmState.ultimaAnchor = nil
 	end
-	farmState.ultimaMob = mobName
-	farmState.statusQuest = questLabel
 
+	local mobName = farmState.ultimaMob or desired.mob
+	local questLabel = farmState.ultimaQuestKey or desired.label
+	farmState.statusQuest = questLabel
 	local mobs = getAliveQuestMobs(mobName)
 	farmState.statusMobs = #mobs
 
+	-- Count kills by watching quest mobs disappear from the alive set
 	local currentSet = {}
 	for _, model in ipairs(mobs) do
 		currentSet[model] = true
