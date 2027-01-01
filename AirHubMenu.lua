@@ -31,7 +31,7 @@ end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VERSION = "2027.01.07-hook"
+local VERSION = "2027.01.08-hook"
 
 --// Environment
 
@@ -2628,8 +2628,6 @@ setVisible(true)
 
 --// Blox Fruits Farm logic (flight, fast attack, auto quest, ultima)
 
-local HIT_DATA = "4676ac1a"
-
 local farmState = {
 	questPhase = "idle",
 	questKey = nil,
@@ -2660,7 +2658,6 @@ local farmState = {
 	manualGoal = nil,
 	hitId = nil,
 	combo = 0,
-	attackVariant = 0,
 	hitCaptureInstalled = false,
 	noFruits = false,
 	auraNext = 0,
@@ -2700,8 +2697,6 @@ local combatFramework = nil
 local combatController = nil
 local netAttack = nil
 local netHit = nil
-local sendHitsFunc = nil
-local sendHitsResolveAt = 0
 local encRemote = nil
 local encRemoteId = nil
 local netSeed = nil
@@ -2788,36 +2783,6 @@ local function encryptedRegisterHit(primaryPart, hits)
 		local key = bit32.bxor(encRemoteId + 909090, netSeed * 2)
 		encRemote:FireServer(encodedName, key, primaryPart, hits)
 	end)
-end
-
-local function resolveSendHits()
-	if sendHitsFunc or os.clock() < sendHitsResolveAt then
-		return
-	end
-	sendHitsResolveAt = os.clock() + 3
-	if type(getsenv) ~= "function" then
-		return
-	end
-	local ps = LocalPlayer:FindFirstChild("PlayerScripts")
-	if not ps then
-		return
-	end
-	for _, obj in ipairs(ps:GetDescendants()) do
-		if obj:IsA("LocalScript") or obj:IsA("ModuleScript") then
-			local ok, env = pcall(getsenv, obj)
-			if ok and type(env) == "table" then
-				local g = env._G
-				if type(g) == "table" and type(g.SendHitsToServer) == "function" then
-					sendHitsFunc = g.SendHitsToServer
-					return
-				end
-				if type(env.SendHitsToServer) == "function" then
-					sendHitsFunc = env.SendHitsToServer
-					return
-				end
-			end
-		end
-	end
 end
 
 local function farmWarn(err)
@@ -3861,7 +3826,6 @@ local function resolveCombat()
 end
 
 local function ensureCombat()
-	pcall(resolveSendHits)
 	pcall(resolveEncryptedNet)
 	if (not combatFramework or not combatController or not netAttack or not netHit or not farmState.hitId) and os.clock() >= farmState.combatResolveAt then
 		farmState.combatResolveAt = os.clock() + 1
@@ -3933,19 +3897,13 @@ local function performFastAttack(char, targets, radius)
 			combatController.hitboxMagnitude = math.max(tonumber(radius) or 60, 60)
 		end)
 	end
-	local primaryModel = nil
-	local primaryPart = nil
 	local primaryHead = nil
 	local allParts = {}
-	local compactOthers = {}
-	local hrpTable = {}
 	for _, t in ipairs(targets) do
 		local model = t.model
 		if model and model.Parent then
 			local hitPart = getHitPart(model) or t.head or t.part
-			if not primaryModel then
-				primaryModel = model
-				primaryPart = hitPart
+			if not primaryHead and hitPart then
 				primaryHead = model:FindFirstChild("Head") or hitPart
 			end
 			local added = false
@@ -3958,80 +3916,26 @@ local function performFastAttack(char, targets, radius)
 			if not added and hitPart and hitPart.Parent then
 				allParts[#allParts + 1] = { model, hitPart }
 			end
-			if model ~= primaryModel and hitPart then
-				compactOthers[#compactOthers + 1] = { model, hitPart }
-			end
-			local root = model:FindFirstChild("HumanoidRootPart")
-			if root then
-				hrpTable[#hrpTable + 1] = { model, root }
-			end
 		end
 	end
-	if primaryPart and #allParts > 0 then
-		local hitId = farmState.hitId
-		if not hitId then
-			local ok, generated = pcall(function()
-				return tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
-			end)
-			if ok then
-				hitId = generated
+	if primaryHead and #allParts > 0 then
+		-- Primary: encrypted RegisterHit (Common.764 / Id attribute)
+		encryptedRegisterHit(primaryHead, allParts)
+		-- Fallback: plain RegisterHit with session id
+		if netAttack and netHit then
+			local hitId = farmState.hitId
+			if not hitId then
+				local ok, generated = pcall(function()
+					return tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+				end)
+				if ok then
+					hitId = generated
+				end
 			end
-		end
-		farmState.attackVariant = (farmState.attackVariant % 4) + 1
-		local variant = farmState.attackVariant
-		if sendHitsFunc then
-			pcall(function()
-				sendHitsFunc(primaryHead or primaryPart, allParts)
-			end)
-		end
-		if variant == 1 and netAttack and netHit then
-			-- BanHub style: primary hit part + compact list of other mobs
-			pcall(function()
-				netAttack:FireServer(0.4)
-				netHit:FireServer(primaryPart, compactOthers)
-			end)
-		elseif variant == 2 and netAttack and netHit then
-			-- Q-style: primary Head + HumanoidRootPart table for every target
-			pcall(function()
-				netAttack:FireServer(0)
-				netHit:FireServer(primaryHead or primaryPart, hrpTable)
-			end)
-		elseif variant == 3 and netAttack and netHit then
-			-- Kaitun style: all body parts + session id
 			pcall(function()
 				netAttack:FireServer()
-				netHit:FireServer(primaryHead or primaryPart, allParts, {}, hitId)
+				netHit:FireServer(primaryHead, allParts, {}, hitId)
 			end)
-			if hitId then
-				for _, t in ipairs(targets) do
-					local part = t.head or t.part
-					if part and part.Parent then
-						pcall(function()
-							netHit:FireServer(part, {}, nil, hitId)
-						end)
-					end
-				end
-			end
-		else
-			-- Encrypted RegisterHit through the RemoteEvent with an Id attribute
-			encryptedRegisterHit(primaryHead or primaryPart, allParts)
-		end
-	end
-	local leftClick = tool and tool:FindFirstChild("LeftClickRemote")
-	if leftClick then
-		local hrp = char:FindFirstChild("HumanoidRootPart")
-		if hrp then
-			for _, t in ipairs(targets) do
-				local part = t.head or t.part
-				if part and part.Parent then
-					local dir = part.Position - hrp.Position
-					if dir.Magnitude > 0.01 then
-						pcall(function()
-							leftClick:FireServer(dir.Unit, 1)
-						end)
-					end
-				end
-			end
 		end
 	end
 	if tool then
