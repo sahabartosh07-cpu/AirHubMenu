@@ -7,7 +7,8 @@
 	so this is a native Roblox ScreenGui recreation.
 
 	Functions are wired up to the State table: Aimbot (incl. Silent Aim),
-	ESP/Boxes/Chams/Tracers/Head Dots/Health Bar, Crosshair, the Rivals tab
+	ESP/Boxes/Chams/Tracers/Head Dots/Health Bar, Target Snaplines, Locked
+	Target Highlight, Rainbow Visuals, Watermark HUD, Crosshair, the Rivals tab
 	(Wallbang via silent teleport, No Spread, Spinbot) and the Functions tab
 	buttons all work.
 	Visuals are rendered with a ScreenGui layer, so the script works both in
@@ -17,7 +18,7 @@
 	Unload:      getgenv().AirHubUI.Destroy()
 ]]
 
-local AIRHUB_VERSION = "2027.01.01-rivals-v4"
+local AIRHUB_VERSION = "2027.01.01-rivals-v5"
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -112,6 +113,36 @@ local function formatNumber(value, decimals)
 		return string.format("%." .. decimals .. "f", value)
 	end
 	return tostring(math.floor(value + 0.5))
+end
+
+-- Team check that treats modes without teams (both Team values empty) as FFA.
+local function isTeammate(p)
+	if not p or p == LocalPlayer then
+		return false
+	end
+	local ok, result = pcall(function()
+		local function teamName(team)
+			if type(team) == "string" then
+				return team
+			end
+			if team ~= nil then
+				return tostring(team.Name or team)
+			end
+			return ""
+		end
+		local pt = teamName(p.Team)
+		local lt = teamName(LocalPlayer.Team)
+		if pt ~= "" and lt ~= "" then
+			return pt == lt
+		end
+		if pt == "" and lt == "" then
+			-- Both players have no Team object: treat as FFA (many arena modes
+			-- give everyone the same TeamColor and use attributes instead).
+			return false
+		end
+		return p.TeamColor == LocalPlayer.TeamColor
+	end)
+	return ok and result == true
 end
 
 --// State / registries
@@ -1236,6 +1267,11 @@ local MENU = {
 					Slider("chams.thickness", "Thickness", 0, 3, 0, 0),
 					ColorPicker("chams.color", "Color", 255, 255, 255),
 				} },
+				{ title = "Target Highlight", controls = {
+					Toggle("visuals.aimTargetEnabled", "Recolor Locked Target", true),
+					ColorPicker("visuals.aimTargetColor", "Target Color", 255, 80, 80),
+					Note("Colors ESP, boxes, tracers, head dots and chams of the current aim/silent target."),
+				} },
 			},
 			{
 				{ title = "Tracers Settings", controls = {
@@ -1261,6 +1297,19 @@ local MENU = {
 					Slider("healthbar.blue", "Blue", 0, 255, 50, 0),
 					Slider("healthbar.offset", "Offset", -30, 30, 10, 0),
 					ColorPicker("healthbar.outlineColor", "Outline Color", 0, 0, 0),
+				} },
+				{ title = "Target Snaplines", controls = {
+					Toggle("visuals.snaplines.enabled", "Enabled", true),
+					Dropdown("visuals.snaplines.startFrom", "Start From", TRACER_TYPES, "Bottom"),
+					Slider("visuals.snaplines.transparency", "Transparency", 0, 1, 0.7, 2),
+					Slider("visuals.snaplines.thickness", "Thickness", 1, 5, 1, 0),
+					ColorPicker("visuals.snaplines.color", "Color", 255, 80, 80),
+					Note("Line to the player locked by Aimbot / Silent Aim / Wallbang."),
+				} },
+				{ title = "Design", controls = {
+					Toggle("visuals.watermark", "Watermark HUD", true),
+					Toggle("visuals.rainbow", "Rainbow Visuals", false),
+					Slider("visuals.rainbowSpeed", "Rainbow Speed (deg/s)", 10, 720, 90, 0),
 				} },
 			},
 		},
@@ -1290,6 +1339,7 @@ local MENU = {
 					Slider("crosshair.centerDotSize", "Center Dot Size", 1, 6, 1, 0),
 					Slider("crosshair.centerDotTransparency", "Center Dot Transparency", 0, 1, 1, 2),
 					Toggle("crosshair.centerDotFilled", "Center Dot Filled", true),
+					Slider("crosshair.centerDotThickness", "Center Dot Thickness", 1, 10, 1, 0),
 				} },
 			},
 		},
@@ -1844,8 +1894,88 @@ local function setTextLabel(lbl, pos, text, color, transparency, size, outline, 
 	lbl.Visible = true
 end
 
+--// Visual colors (target highlight + rainbow mode, Fallen-ext style)
+
+local function hsvColor(h, s, v)
+	h = h % 1
+	local i = math.floor(h * 6)
+	local f = h * 6 - i
+	local p, q, t = v * (1 - s), v * (1 - f * s), v * (1 - (1 - f) * s)
+	local r, g, b
+	local m = i % 6
+	if m == 0 then
+		r, g, b = v, t, p
+	elseif m == 1 then
+		r, g, b = q, v, p
+	elseif m == 2 then
+		r, g, b = p, v, t
+	elseif m == 3 then
+		r, g, b = p, q, v
+	elseif m == 4 then
+		r, g, b = t, p, v
+	else
+		r, g, b = v, p, q
+	end
+	return Color3.fromRGB(math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+end
+
+local function rainbowColor()
+	local speed = tonumber(State["visuals.rainbowSpeed"]) or 90
+	return hsvColor((os.clock() * speed / 360) % 1, 0.72, 1)
+end
+
+local function resolveVisualColor(baseColor, isTarget)
+	local color = baseColor
+	if isTarget and State["visuals.aimTargetEnabled"] then
+		color = State["visuals.aimTargetColor"] or color
+	end
+	if State["visuals.rainbow"] then
+		color = rainbowColor()
+	end
+	return color
+end
+
 local fovCircle, fovStroke = newCircle(layer, "FOVCircle")
 fovCircle.ZIndex = 4
+
+local snapLine = newLine(layer, "TargetSnapline")
+snapLine.ZIndex = 3
+
+-- Watermark HUD (small pill in the top-left corner)
+local watermark = create("Frame", {
+	Name = "Watermark",
+	Position = UDim2.fromOffset(14, 14),
+	Size = UDim2.fromOffset(390, 28),
+	BackgroundColor3 = Theme.WindowBg,
+	BackgroundTransparency = 0.18,
+	BorderSizePixel = 0,
+	Visible = false,
+	ZIndex = 20,
+	Parent = layer,
+})
+corner(watermark, 8)
+local watermarkAccent = create("Frame", {
+	Name = "Accent",
+	Position = UDim2.fromOffset(6, 6),
+	Size = UDim2.fromOffset(4, 16),
+	BackgroundColor3 = Theme.Accent,
+	BorderSizePixel = 0,
+	Parent = watermark,
+})
+corner(watermarkAccent, 2)
+local watermarkLabel = create("TextLabel", {
+	Name = "Label",
+	Text = "",
+	Font = Enum.Font.GothamBold,
+	TextSize = 12,
+	TextColor3 = Theme.TextActive,
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextYAlignment = Enum.TextYAlignment.Center,
+	BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(16, 0),
+	Size = UDim2.new(1, -22, 1, 0),
+	Parent = watermark,
+})
 
 local crossLines = {
 	newLine(layer, "CrossLeft"),
@@ -1968,6 +2098,8 @@ local function resetVisuals()
 		destroyVisualsFor(player)
 	end
 	fovCircle.Visible = false
+	snapLine.Visible = false
+	watermark.Visible = false
 	for _, l in ipairs(crossLines) do
 		l.Visible = false
 	end
@@ -2062,7 +2194,7 @@ local function checkAimTarget(p, cam, lockPart, wallCheckOn)
 	if not part or not hum then
 		return false, nil, nil
 	end
-	if State["aimbot.teamCheck"] and p.TeamColor == LocalPlayer.TeamColor then
+	if State["aimbot.teamCheck"] and isTeammate(p) then
 		return false, nil, nil
 	end
 	if State["aimbot.aliveCheck"] and hum.Health <= 0 then
@@ -3110,7 +3242,7 @@ local function findWallbangTarget(cam, vp)
 			local hum = char:FindFirstChildOfClass("Humanoid")
 			if part and hum then
 				local ok = true
-				if State["rivals.teamCheck"] and p.TeamColor == LocalPlayer.TeamColor then
+				if State["rivals.teamCheck"] and isTeammate(p) then
 					ok = false
 				end
 				if ok and State["rivals.aliveCheck"] and hum.Health <= 0 then
@@ -3375,7 +3507,7 @@ local function updateCrosshair(vp, mouse)
 		setLine(crossLines[4], Vector2.new(axisX + sinN * gap, axisY + cosN * gap), Vector2.new(axisX + sinN * (size + gap), axisY + cosN * (size + gap)), color, transparency, thickness)
 
 		if State["crosshair.centerDot"] then
-			setCircle(crossDot, crossDotStroke, Vector2.new(axisX, axisY), State["crosshair.centerDotSize"], State["crosshair.centerDotColor"], State["crosshair.centerDotTransparency"], 1, State["crosshair.centerDotFilled"])
+			setCircle(crossDot, crossDotStroke, Vector2.new(axisX, axisY), State["crosshair.centerDotSize"], State["crosshair.centerDotColor"], State["crosshair.centerDotTransparency"], State["crosshair.centerDotThickness"] or 1, State["crosshair.centerDotFilled"])
 		else
 			crossDot.Visible = false
 		end
@@ -3396,13 +3528,55 @@ local FONT_MAP = {
 	Monospace = Enum.Font.Code,
 }
 
+local function getVisualTarget()
+	local player, part = nil, nil
+	if aimLocked and aimLocked.Character then
+		player = aimLocked
+		part = aimLocked.Character:FindFirstChild(State["aimbot.lockPart"] or "Head") or aimLocked.Character:FindFirstChild("Head")
+	end
+	if not player and wallbangTarget and wallbangTarget.player and wallbangTarget.character == wallbangTarget.player.Character then
+		player = wallbangTarget.player
+		part = wallbangTarget.part
+		if not part or not part.Parent then
+			part = wallbangTarget.character and (wallbangTarget.character:FindFirstChild("Head") or wallbangTarget.character:FindFirstChild("HumanoidRootPart"))
+		end
+	end
+	return player, part
+end
+
+local function updateSnapline(cam, vp, mouse, targetPlayer, targetPart)
+	if not State["wallhack.enabled"] or not State["visuals.snaplines.enabled"] or not targetPlayer or not targetPart or not targetPart.Parent then
+		snapLine.Visible = false
+		return
+	end
+	local screen, onScreen = cam:WorldToViewportPoint(targetPart.Position)
+	if not onScreen or screen.Z <= 0 then
+		snapLine.Visible = false
+		return
+	end
+	local from
+	local startFrom = State["visuals.snaplines.startFrom"]
+	if startFrom == "Center" then
+		from = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	elseif startFrom == "Mouse" then
+		from = Vector2.new(mouse.X, mouse.Y)
+	else
+		from = Vector2.new(vp.X * 0.5, vp.Y)
+	end
+	setLine(snapLine, from, Vector2.new(screen.X, screen.Y), resolveVisualColor(State["visuals.snaplines.color"], false), State["visuals.snaplines.transparency"], State["visuals.snaplines.thickness"])
+end
+
 local function updatePlayers(cam, vp, mouse)
 	if not State["wallhack.enabled"] then
 		for _, v in pairs(playerVisuals) do
 			hidePlayerVisuals(v)
 		end
+		snapLine.Visible = false
 		return
 	end
+
+	local targetPlayer, targetPart = getVisualTarget()
+	local targetShown = false
 
 	local espOn = State["esp.enabled"] == true
 	local boxesOn = State["boxes.enabled"] == true
@@ -3432,7 +3606,7 @@ local function updatePlayers(cam, vp, mouse)
 				if State["wallhack.aliveCheck"] and hum.Health <= 0 then
 					pass = false
 				end
-				if pass and State["wallhack.teamCheck"] and p.TeamColor == LocalPlayer.TeamColor then
+				if pass and State["wallhack.teamCheck"] and isTeammate(p) then
 					pass = false
 				end
 				if not pass then
@@ -3441,6 +3615,10 @@ local function updatePlayers(cam, vp, mouse)
 					end
 				else
 					v = v or getVisuals(p)
+					local isTarget = targetPlayer ~= nil and targetPlayer == p
+					if isTarget then
+						targetShown = true
+					end
 					local rootScreen, rootOnScreen = cam:WorldToViewportPoint(root.Position)
 					local headScreen, headOnScreen = cam:WorldToViewportPoint(head.Position)
 					if not rootOnScreen then
@@ -3465,14 +3643,14 @@ local function updatePlayers(cam, vp, mouse)
 								content = content .. " [" .. tostring(dist) .. "]"
 							end
 							local text = (tool and ("[" .. tool.Name .. "]\n") or "") .. content
-							setTextLabel(v.esp, Vector2.new(headScreen.X, headScreen.Y - State["esp.offset"] - (tool and 10 or 0)), text, State["esp.textColor"], State["esp.textTransparency"], State["esp.textSize"], State["esp.outline"], State["esp.outlineColor"], FONT_MAP[State["esp.textFont"]] or Enum.Font.GothamMedium)
+							setTextLabel(v.esp, Vector2.new(headScreen.X, headScreen.Y - State["esp.offset"] - (tool and 10 or 0)), text, resolveVisualColor(State["esp.textColor"], isTarget), State["esp.textTransparency"], State["esp.textSize"], State["esp.outline"], State["esp.outlineColor"], FONT_MAP[State["esp.textFont"]] or Enum.Font.GothamMedium)
 						else
 							v.esp.Visible = false
 						end
 
 						--// Box
 						if boxesOn then
-							local color = State["boxes.color"]
+							local color = resolveVisualColor(State["boxes.color"], isTarget)
 							local transparency = State["boxes.transparency"]
 							local thickness = State["boxes.thickness"]
 							if boxType3D then
@@ -3531,7 +3709,7 @@ local function updatePlayers(cam, vp, mouse)
 								toPoint = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 2.5, 0))
 							end
 							if toPoint.Z > 0 then
-								setLine(v.tracer, from, Vector2.new(toPoint.X, toPoint.Y), State["tracers.color"], State["tracers.transparency"], State["tracers.thickness"])
+								setLine(v.tracer, from, Vector2.new(toPoint.X, toPoint.Y), resolveVisualColor(State["tracers.color"], isTarget), State["tracers.transparency"], State["tracers.thickness"])
 							else
 								v.tracer.Visible = false
 							end
@@ -3547,7 +3725,7 @@ local function updatePlayers(cam, vp, mouse)
 							if radius < 1 then
 								radius = 1
 							end
-							setCircle(v.headDot, v.headDotStroke, Vector2.new(headScreen.X, headScreen.Y), radius, State["headdots.color"], State["headdots.transparency"], State["headdots.thickness"], State["headdots.filled"])
+							setCircle(v.headDot, v.headDotStroke, Vector2.new(headScreen.X, headScreen.Y), radius, resolveVisualColor(State["headdots.color"], isTarget), State["headdots.transparency"], State["headdots.thickness"], State["headdots.filled"])
 						else
 							v.headDot.Visible = false
 						end
@@ -3628,7 +3806,7 @@ local function updatePlayers(cam, vp, mouse)
 								end
 							end
 							local ci = 0
-							local chamColor = State["chams.color"]
+							local chamColor = resolveVisualColor(State["chams.color"], isTarget)
 							local chamTransparency = State["chams.transparency"]
 							local chamFilled = State["chams.filled"]
 							local chamThickness = State["chams.thickness"]
@@ -3702,6 +3880,29 @@ local function updatePlayers(cam, vp, mouse)
 			end
 		end
 	end
+	updateSnapline(cam, vp, mouse, targetShown and targetPlayer or nil, targetPart)
+end
+
+local wmFps = 60
+local wmLastClock = os.clock()
+local function updateWatermark(targetPlayer)
+	if not State["visuals.watermark"] then
+		watermark.Visible = false
+		return
+	end
+	local now = os.clock()
+	local dt = now - wmLastClock
+	wmLastClock = now
+	if dt > 0.0005 and dt < 1 then
+		wmFps = wmFps * 0.9 + (1 / dt) * 0.1
+	end
+	watermarkAccent.BackgroundColor3 = State["visuals.rainbow"] and rainbowColor() or Theme.Accent
+	local targetName = "none"
+	if targetPlayer then
+		targetName = targetPlayer.DisplayName or targetPlayer.Name
+	end
+	watermarkLabel.Text = "AIRHUB  //  " .. AIRHUB_VERSION .. "  //  " .. tostring(math.floor(wmFps + 0.5)) .. " FPS  //  target: " .. targetName
+	watermark.Visible = true
 end
 
 --// Render loop
@@ -3736,6 +3937,9 @@ local function render()
 	end)
 	safeRenderStep("updatePlayers", function()
 		updatePlayers(cam, vp, mouse)
+	end)
+	safeRenderStep("updateWatermark", function()
+		updateWatermark((getVisualTarget()))
 	end)
 end
 
