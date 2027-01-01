@@ -1,34 +1,37 @@
 --!nonstrict
 --[[
-	AirHub UI - Roblox recreation of the AirHub menu (github.com/Exunys/AirHub)
-	Visual style inspired by ImGui-LianFlow (dark, rounded, lavender accent).
+	Sanny Project — Blox Fruits Farm + UI build
+	Owner: sahabartosh07-cpu
+	Co-owner: jonnypups
 
-	NOTE: ImGui-LianFlow is a C++ desktop library and cannot run inside Roblox,
-	so this is a native Roblox ScreenGui recreation.
+	Industrial purple/black menu. The Farm tab is functional for Blox Fruits:
+	Auto TP (quest mobs), Auto Quest, Auto Chest, Auto Fruit (with red
+	NO FRUITS + 1s siren), Kill Aura and AUTO FARM ULTIMA. Teleport and
+	Custom Skins (Tung Morph) tabs are included. All other tabs are inert UI
+	previews and contain no gameplay logic.
 
-	Functions are wired up to the State table: Aimbot (incl. Silent Aim),
-	ESP/Boxes/Chams/Tracers/Head Dots/Health Bar, Target Snaplines, Locked
-	Target Highlight, Rainbow Visuals, Watermark HUD, Crosshair, the Rivals tab
-	(Wallbang via silent teleport, No Spread, Spinbot) and the Functions tab
-	buttons all work.
-	Visuals are rendered with a ScreenGui layer, so the script works both in
-	Roblox Studio and in executors.
-
-	Toggle menu: Right Shift
-	Unload:      getgenv().AirHubUI.Destroy()
+	Toggle menu: PageUp
+	Unload:      getgenv().SannyProject.Destroy()
 ]]
-
-local AIRHUB_VERSION = "2027.01.01-rivals-v5"
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
-local TweenService = game:GetService("TweenService")
-local Lighting = game:GetService("Lighting")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local CollectionService = game:GetService("CollectionService")
+
+local okVU, VirtualUser = pcall(function()
+	return game:GetService("VirtualUser")
+end)
+if not okVU then
+	VirtualUser = nil
+end
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+local VERSION = "2027.01.02-sanny"
 
 --// Environment
 
@@ -42,46 +45,53 @@ do
 	end
 end
 
-if type(env.AirHubUI) == "table" and type(env.AirHubUI.Destroy) == "function" then
+if type(env.SannyProject) == "table" and type(env.SannyProject.Destroy) == "function" then
+	pcall(env.SannyProject.Destroy)
+elseif type(env.AirHubUI) == "table" and type(env.AirHubUI.Destroy) == "function" then
 	pcall(env.AirHubUI.Destroy)
 end
 
-print("[AirHubMenu] build " .. AIRHUB_VERSION .. " loaded")
+print("[SannyProject] build " .. VERSION .. " loaded (Blox Fruits Farm)")
 
---// Theme (LianFlow palette)
+--// Theme (violet / black industrial)
 
 local Theme = {
-	WindowBg = Color3.fromRGB(22, 22, 22),
-	WindowTransparency = 0.05,
+	Black = Color3.fromRGB(4, 4, 7),
+	Window = Color3.fromRGB(9, 8, 14),
+	WindowTop = Color3.fromRGB(20, 16, 34),
+	Panel = Color3.fromRGB(17, 15, 26),
+	PanelAlt = Color3.fromRGB(25, 21, 38),
+	HeaderA = Color3.fromRGB(34, 24, 58),
+	HeaderB = Color3.fromRGB(13, 11, 21),
+	Element = Color3.fromRGB(13, 12, 20),
+	ElementHover = Color3.fromRGB(32, 26, 50),
+	PopupBg = Color3.fromRGB(22, 19, 34),
 
-	ChildBg = Color3.fromRGB(60, 60, 60),
-	ChildTransparency = 0.76,
+	Border = Color3.fromRGB(70, 52, 112),
+	BorderSoft = Color3.fromRGB(40, 33, 62),
 
-	TopBarBg = Color3.fromRGB(60, 60, 60),
-	TopBarTransparency = 0.72,
+	Accent = Color3.fromRGB(148, 92, 255),
+	AccentBright = Color3.fromRGB(202, 178, 255),
+	AccentDim = Color3.fromRGB(92, 58, 176),
+	AccentDark = Color3.fromRGB(46, 30, 88),
+	Glow = Color3.fromRGB(120, 70, 255),
 
-	ElementBg = Color3.fromRGB(16, 17, 18),
-	ElementHover = Color3.fromRGB(28, 29, 32),
-	PopupBg = Color3.fromRGB(26, 27, 30),
-	TrackOff = Color3.fromRGB(16, 17, 18),
+	Text = Color3.fromRGB(242, 239, 252),
+	TextSoft = Color3.fromRGB(190, 184, 212),
+	TextDim = Color3.fromRGB(120, 114, 146),
+	TextMuted = Color3.fromRGB(82, 78, 104),
 
-	Accent = Color3.fromRGB(173, 143, 233),
-	AccentDark = Color3.fromRGB(100, 92, 122),
-
-	TextActive = Color3.fromRGB(255, 255, 255),
-	TextSoft = Color3.fromRGB(200, 200, 200),
-	TextDefault = Color3.fromRGB(150, 150, 150),
-	TextDim = Color3.fromRGB(108, 108, 112),
-	DarkText = Color3.fromRGB(22, 22, 22),
+	White = Color3.fromRGB(255, 255, 255),
+	Danger = Color3.fromRGB(255, 72, 104),
 }
 
 --// Layout
 
-local WIN_W, WIN_H = 880, 600
-local TOP_H = 70
-local SIDE_W = 176
-local PAGE_PAD = 14
-local COL_GAP = 12
+local WIN_W, WIN_H = 940, 660
+local TOP_H = 72
+local SIDE_W = 200
+local PAGE_PAD = 16
+local COL_GAP = 14
 local CONTENT_W = WIN_W - SIDE_W
 local CONTENT_H = WIN_H - TOP_H
 local COL_W = math.floor((CONTENT_W - PAGE_PAD * 2 - COL_GAP) / 2)
@@ -96,104 +106,101 @@ local function connect(signal, fn)
 	return conn
 end
 
-local function create(className, props)
+local function create(className, props, children)
 	local inst = Instance.new(className)
-	for k, v in pairs(props) do
+	for k, v in pairs(props or {}) do
 		inst[k] = v
+	end
+	for _, child in ipairs(children or {}) do
+		child.Parent = inst
 	end
 	return inst
 end
 
 local function corner(parent, radius)
-	return create("UICorner", { CornerRadius = UDim.new(0, radius), Parent = parent })
+	return create("UICorner", { CornerRadius = UDim.new(0, radius or 2), Parent = parent })
 end
 
-local function formatNumber(value, decimals)
-	if decimals and decimals > 0 then
-		return string.format("%." .. decimals .. "f", value)
-	end
-	return tostring(math.floor(value + 0.5))
+local function stroke(parent, color, thickness, transparency)
+	return create("UIStroke", {
+		Color = color or Theme.Border,
+		Thickness = thickness or 1,
+		Transparency = transparency or 0,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+		Parent = parent,
+	})
 end
 
--- Team check that treats modes without teams (both Team values empty) as FFA.
-local function isTeammate(p)
-	if not p or p == LocalPlayer then
-		return false
+local function makeLabel(parent, text, pos, size, opts)
+	local props = {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Text = text or "",
+		Font = Enum.Font.Gotham,
+		TextColor3 = Theme.Text,
+		TextSize = 13,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		RichText = false,
+		Position = pos,
+		Size = size,
+		ZIndex = 2,
+		Parent = parent,
+	}
+	for k, v in pairs(opts or {}) do
+		props[k] = v
 	end
-	local ok, result = pcall(function()
-		local function teamName(team)
-			if type(team) == "string" then
-				return team
-			end
-			if team ~= nil then
-				return tostring(team.Name or team)
-			end
-			return ""
-		end
-		local pt = teamName(p.Team)
-		local lt = teamName(LocalPlayer.Team)
-		if pt ~= "" and lt ~= "" then
-			return pt == lt
-		end
-		if pt == "" and lt == "" then
-			-- Both players have no Team object: treat as FFA (many arena modes
-			-- give everyone the same TeamColor and use attributes instead).
-			return false
-		end
-		return p.TeamColor == LocalPlayer.TeamColor
-	end)
-	return ok and result == true
+	return create("TextLabel", props)
 end
 
 --// State / registries
 
 local State = {}
-local Setters = {} -- id -> function(value): updates a control's visuals without firing onChange
-local Defaults = {} -- id -> default value (filled while pages are built)
-local Actions = {} -- function name -> handler (Functions tab buttons)
-local api
+local Setters = {}
+local Defaults = {}
+local Actions = {}
+local StatusLabels = {}
+local headerStatusLabel = nil
 
 local activeSlider = nil
 local visible = true
+local forceCursor = true
+local dragging = false
+local dragStart = Vector2.zero
+local dragStartCenter = Vector2.zero
+local destroyed = false
+
+-- Forward declarations (assigned later, referenced by callbacks)
+local scheduleSave
+local closePopup
+local beginPopup
+local selectTab
 local setVisible
 
--- Runtime flags shared with onChange
-local aimRunning = false
-local cancelLock
-local onMouseCursorToggle
-local scheduleSave
-local resetWallbang
+--// Config persistence (UI settings only; needs executor file API)
 
-local function onChange(id, value)
-	if id == "aimbot.enabled" and not value then
-		if cancelLock then
-			cancelLock()
-		end
-	end
-	if id == "aimbot.toggle" or id == "aimbot.silent" then
-		aimRunning = false
-		if cancelLock then
-			cancelLock()
-		end
-	end
-	if id == "crosshair.mouseCursor" and onMouseCursorToggle then
-		onMouseCursorToggle(value)
-	end
-	if id == "rivals.wallbang" and not value and resetWallbang then
-		resetWallbang()
-	end
-	if scheduleSave then
-		scheduleSave()
-	end
-end
-
---// Config persistence (auto-save / auto-load; works in executors with file API)
-
-local CONFIG_FILE = "AirHubMenu_config.txt"
+local CONFIG_FILE = "SannyProject_config.txt"
 local hasFileApi = (type(writefile) == "function" and type(readfile) == "function")
 
 local function isColorValue(v)
 	return typeof(v) == "Color3" or (type(v) == "table" and v.R ~= nil and v.G ~= nil and v.B ~= nil)
+end
+
+local function escapeString(s)
+	return (tostring(s):gsub("\\", "\\\\"):gsub("\n", "\\n"):gsub("\r", "\\r"))
+end
+
+local function unescapeString(s)
+	return (tostring(s):gsub("\\(.)", function(c)
+		if c == "n" then
+			return "\n"
+		elseif c == "r" then
+			return "\r"
+		elseif c == "\\" then
+			return "\\"
+		end
+		return c
+	end))
 end
 
 local function serializeValue(v)
@@ -203,7 +210,7 @@ local function serializeValue(v)
 	elseif t == "number" then
 		return "n:" .. string.format("%.17g", v)
 	elseif t == "string" then
-		return "s:" .. v
+		return "s:" .. escapeString(v)
 	elseif isColorValue(v) then
 		return string.format("c:%d,%d,%d", math.floor(v.R * 255 + 0.5), math.floor(v.G * 255 + 0.5), math.floor(v.B * 255 + 0.5))
 	end
@@ -218,11 +225,15 @@ local function deserializeValue(s)
 	elseif tag == "n:" then
 		return tonumber(rest)
 	elseif tag == "s:" then
-		return rest
+		return unescapeString(rest)
 	elseif tag == "c:" then
 		local r, g, b = string.match(rest, "(%d+),(%d+),(%d+)")
 		if r and g and b then
-			return Color3.fromRGB(tonumber(r), tonumber(g), tonumber(b))
+			return Color3.fromRGB(
+				math.clamp(tonumber(r) or 0, 0, 255),
+				math.clamp(tonumber(g) or 0, 0, 255),
+				math.clamp(tonumber(b) or 0, 0, 255)
+			)
 		end
 	end
 	return nil
@@ -244,12 +255,12 @@ local function saveConfig()
 end
 
 local saveScheduled = false
-function scheduleSave()
+scheduleSave = function()
 	if not hasFileApi or saveScheduled then
 		return
 	end
 	saveScheduled = true
-	task.delay(0.5, function()
+	task.delay(0.4, function()
 		saveScheduled = false
 		saveConfig()
 	end)
@@ -283,47 +294,10 @@ local function loadConfig()
 	return loaded
 end
 
---// Mouse cursor (kept visible and unlocked while the menu is open)
-
-local savedMouseIcon = nil
-local savedMouseBehavior = nil
-
-local function saveMouseState()
-	if savedMouseIcon == nil then
-		savedMouseIcon = UserInputService.MouseIconEnabled
-		savedMouseBehavior = UserInputService.MouseBehavior
-	end
-end
-
-local function forceCursorVisible()
-	if not UserInputService.MouseIconEnabled then
-		UserInputService.MouseIconEnabled = true
-	end
-	if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
-		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-	end
-end
-
-local function restoreMouseState()
-	if savedMouseIcon ~= nil then
-		UserInputService.MouseIconEnabled = savedMouseIcon
-		UserInputService.MouseBehavior = savedMouseBehavior
-		savedMouseIcon = nil
-		savedMouseBehavior = nil
-	end
-end
-
-function onMouseCursorToggle(value)
-	savedMouseIcon = value
-	if not visible then
-		UserInputService.MouseIconEnabled = value
-	end
-end
-
 --// ScreenGui
 
 local gui = create("ScreenGui", {
-	Name = "AirHubUI",
+	Name = "SannyProjectUI",
 	IgnoreGuiInset = true,
 	ResetOnSpawn = false,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -346,28 +320,99 @@ local root = create("Frame", {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
 	Size = UDim2.fromOffset(WIN_W, WIN_H),
-	BackgroundColor3 = Theme.WindowBg,
-	BackgroundTransparency = Theme.WindowTransparency,
+	BackgroundColor3 = Theme.Window,
+	BackgroundTransparency = 0,
 	BorderSizePixel = 0,
 	ZIndex = 1,
 	Parent = gui,
 })
-corner(root, 15)
+corner(root, 10)
+stroke(root, Theme.AccentDim, 1, 0.05)
+create("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.WindowTop),
+		ColorSequenceKeypoint.new(0.45, Theme.Window),
+		ColorSequenceKeypoint.new(1, Theme.Black),
+	}),
+	Rotation = 90,
+	Parent = root,
+})
 
 local scaleObj = create("UIScale", { Scale = 1, Parent = root })
 
-local blur = Instance.new("BlurEffect")
-blur.Name = "AirHubUI_Blur"
-blur.Size = 14
-blur.Enabled = true
-blur.Parent = Lighting
+--// Farm notification overlay (independent from the menu window)
+
+local noFruitsBanner = create("Frame", {
+	Name = "NoFruitsBanner",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.17, 0),
+	Size = UDim2.fromOffset(420, 82),
+	BackgroundColor3 = Theme.Black,
+	BackgroundTransparency = 0.18,
+	BorderSizePixel = 0,
+	Visible = false,
+	ZIndex = 300,
+	Parent = gui,
+})
+corner(noFruitsBanner, 12)
+stroke(noFruitsBanner, Theme.Danger, 2)
+
+create("TextLabel", {
+	Name = "NoFruitsLabel",
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	Size = UDim2.fromScale(1, 1),
+	Text = "NO FRUITS",
+	Font = Enum.Font.GothamBlack,
+	TextSize = 38,
+	TextColor3 = Theme.Danger,
+	TextStrokeColor3 = Theme.Black,
+	TextStrokeTransparency = 0,
+	TextXAlignment = Enum.TextXAlignment.Center,
+	TextYAlignment = Enum.TextYAlignment.Center,
+	ZIndex = 301,
+	Parent = noFruitsBanner,
+})
+
+local sirenSound = create("Sound", {
+	Name = "NoFruitsSiren",
+	Volume = 2,
+	Looped = false,
+	PlayOnRemove = false,
+	Parent = gui,
+})
+
+local blissSound = create("Sound", {
+	Name = "UltimaBliss",
+	Volume = 2,
+	Looped = false,
+	PlayOnRemove = false,
+	Parent = gui,
+})
+
+local tungSound = create("Sound", {
+	Name = "TungSahurSound",
+	Volume = 2,
+	Looped = false,
+	PlayOnRemove = false,
+	Parent = gui,
+})
 
 --// Popups (dropdowns / color pickers are rendered above the window)
 
 local popupFrame = nil
 local clickCatcher = nil
+local popupCleanup = nil
+local openPopupId = nil
 
-local function closePopup()
+closePopup = function()
+	if popupCleanup then
+		local fn = popupCleanup
+		popupCleanup = nil
+		pcall(fn)
+	end
+	openPopupId = nil
+	activeSlider = nil
 	if popupFrame then
 		popupFrame:Destroy()
 		popupFrame = nil
@@ -378,8 +423,9 @@ local function closePopup()
 	end
 end
 
-local function beginPopup()
+beginPopup = function(id)
 	closePopup()
+	openPopupId = id
 	clickCatcher = create("TextButton", {
 		Name = "ClickCatcher",
 		Text = "",
@@ -388,7 +434,7 @@ local function beginPopup()
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(0, 0),
 		Size = UDim2.fromScale(1, 1),
-		ZIndex = 201,
+		ZIndex = 1,
 		Active = true,
 		Parent = overlay,
 	})
@@ -397,758 +443,854 @@ end
 
 --// Control builders
 
-local function buildToggle(parent, spec, order)
-	local row = create("TextButton", {
-		Name = spec.id,
-		Text = "",
-		AutoButtonColor = false,
-		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 32),
-		LayoutOrder = order,
-		Parent = parent,
-	})
-	corner(row, 6)
-
-	create("TextLabel", {
-		Name = "Label",
-		Text = spec.label,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 14,
-		TextColor3 = Theme.TextSoft,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		BackgroundTransparency = 1,
-		Size = UDim2.new(1, -48, 1, 0),
-		Parent = row,
-	})
-
-	local track = create("Frame", {
-		Name = "Track",
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, 0, 0.5, 0),
-		Size = UDim2.fromOffset(38, 20),
-		BackgroundColor3 = Theme.TrackOff,
-		BorderSizePixel = 0,
-		Parent = row,
-	})
-	create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = track })
-	create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Transparency = 0.9, Parent = track })
-
-	local knob = create("Frame", {
-		Name = "Knob",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0, 11, 0.5, 0),
-		Size = UDim2.fromOffset(14, 14),
-		BackgroundColor3 = Color3.fromRGB(255, 255, 255),
-		BorderSizePixel = 0,
-		Parent = track,
-	})
-	create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = knob })
-
-	local function apply(value, instant)
-		State[spec.id] = value
-		local knobPos = value and UDim2.new(1, -11, 0.5, 0) or UDim2.new(0, 11, 0.5, 0)
-		local trackColor = value and Theme.Accent or Theme.TrackOff
-		if instant then
-			knob.Position = knobPos
-			track.BackgroundColor3 = trackColor
-		else
-			local info = TweenInfo.new(0.14, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
-			TweenService:Create(knob, info, { Position = knobPos }):Play()
-			TweenService:Create(track, info, { BackgroundColor3 = trackColor }):Play()
-		end
+local function noteHeight(text)
+	local lines = 0
+	for part in string.gmatch(tostring(text) .. "\n", "([^\n]*)\n") do
+		lines = lines + math.max(1, math.ceil(#part / 42))
 	end
-	apply(spec.default, true)
-	Setters[spec.id] = function(value)
-		apply(value, true)
-	end
-
-	row.Activated:Connect(function()
-		local newValue = not State[spec.id]
-		apply(newValue, false)
-		onChange(spec.id, newValue)
-	end)
-	row.MouseEnter:Connect(function()
-		row.BackgroundTransparency = 0.94
-	end)
-	row.MouseLeave:Connect(function()
-		row.BackgroundTransparency = 1
-	end)
+	return math.max(24, lines * 15 + 8)
 end
 
-local function buildSlider(parent, spec, order)
+local function controlHeight(spec)
+	local t = spec.type
+	if t == "toggle" then
+		return 34
+	elseif t == "slider" then
+		return 46
+	elseif t == "dropdown" or t == "colorpicker" or t == "textbox" or t == "button" then
+		return 36
+	elseif t == "status" then
+		return 64
+	elseif t == "note" then
+		return noteHeight(spec.label)
+	end
+	return 30
+end
+
+local function buildToggle(parent, spec, y)
 	local row = create("Frame", {
-		Name = spec.id,
+		Name = "Toggle_" .. tostring(spec.id),
+		BackgroundColor3 = Theme.PanelAlt,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 52),
-		LayoutOrder = order,
+		Position = UDim2.fromOffset(10, y),
+		Size = UDim2.new(1, -20, 0, 34),
+		ZIndex = 2,
 		Parent = parent,
 	})
-
-	create("TextLabel", {
-		Name = "Label",
-		Text = spec.label,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 14,
-		TextColor3 = Theme.TextSoft,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(0, 0),
-		Size = UDim2.new(1, -62, 0, 22),
-		Parent = row,
+	makeLabel(row, spec.label, UDim2.fromOffset(0, 0), UDim2.new(1, -96, 1, 0), {
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 3,
 	})
-
-	local valueBox = create("Frame", {
-		Name = "ValueBox",
-		AnchorPoint = Vector2.new(1, 0),
-		Position = UDim2.new(1, 0, 0, 0),
-		Size = UDim2.fromOffset(56, 22),
-		BackgroundColor3 = Theme.ElementBg,
-		BorderSizePixel = 0,
-		Parent = row,
+	local stateLbl = makeLabel(row, "OFF", UDim2.new(1, -98, 0, 0), UDim2.fromOffset(38, 34), {
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextColor3 = Theme.TextDim,
+		TextSize = 10,
+		Font = Enum.Font.RobotoMono,
+		ZIndex = 3,
 	})
-	corner(valueBox, 5)
-
-	local valueLabel = create("TextLabel", {
-		Name = "Value",
-		Text = "",
-		Font = Enum.Font.GothamMedium,
-		TextSize = 12,
-		TextColor3 = Theme.Accent,
-		BackgroundTransparency = 1,
-		Size = UDim2.fromScale(1, 1),
-		Parent = valueBox,
-	})
-
 	local track = create("Frame", {
 		Name = "Track",
-		Position = UDim2.fromOffset(0, 34),
-		Size = UDim2.new(1, 0, 0, 6),
-		BackgroundColor3 = Theme.ElementBg,
+		BackgroundColor3 = Theme.Black,
 		BorderSizePixel = 0,
+		Position = UDim2.new(1, -52, 0.5, -11),
+		Size = UDim2.fromOffset(52, 22),
+		ZIndex = 4,
 		Parent = row,
 	})
-	corner(track, 3)
-
+	corner(track, 11)
+	local trackStroke = stroke(track, Theme.Border, 1)
 	local fill = create("Frame", {
 		Name = "Fill",
-		Size = UDim2.fromScale(0, 1),
 		BackgroundColor3 = Theme.Accent,
 		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(1, 1),
+		Size = UDim2.fromOffset(0, 20),
+		ZIndex = 5,
 		Parent = track,
 	})
-	corner(fill, 3)
-
+	corner(fill, 10)
+	create("UIGradient", {
+		Color = ColorSequence.new(Theme.Accent, Theme.AccentBright),
+		Rotation = 0,
+		Parent = fill,
+	})
 	local knob = create("Frame", {
 		Name = "Knob",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0, 0, 0.5, 0),
-		Size = UDim2.fromOffset(14, 14),
-		BackgroundColor3 = Theme.Accent,
+		BackgroundColor3 = Theme.TextSoft,
 		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0, 0.5),
+		Position = UDim2.new(0, 3, 0.5, 0),
+		Size = UDim2.fromOffset(16, 16),
+		ZIndex = 6,
 		Parent = track,
 	})
-	create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = knob })
-
+	corner(knob, 8)
+	stroke(knob, Theme.Black, 1, 0.6)
 	local hit = create("TextButton", {
 		Name = "Hit",
 		Text = "",
 		AutoButtonColor = false,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Position = UDim2.new(0, -6, 0, 26),
-		Size = UDim2.new(1, 12, 0, 24),
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 10,
+		Parent = row,
+	})
+
+	local current = spec.default == true
+	local function apply(v)
+		current = v == true
+		State[spec.id] = current
+		if spec.id == "crosshair.mouseCursor" then
+			forceCursor = current
+		end
+		fill.Size = UDim2.fromOffset(current and 50 or 0, 20)
+		knob.Position = UDim2.new(0, current and 33 or 3, 0.5, 0)
+		knob.BackgroundColor3 = current and Theme.White or Theme.TextSoft
+		stateLbl.Text = current and "ON" or "OFF"
+		stateLbl.TextColor3 = current and Theme.AccentBright or Theme.TextDim
+		trackStroke.Color = current and Theme.Accent or Theme.Border
+		track.BackgroundColor3 = current and Theme.AccentDark or Theme.Black
+	end
+
+	hit.MouseEnter:Connect(function()
+		row.BackgroundTransparency = 0.55
+	end)
+	hit.MouseLeave:Connect(function()
+		row.BackgroundTransparency = 1
+	end)
+	hit.Activated:Connect(function()
+		apply(not current)
+		scheduleSave()
+	end)
+
+	Defaults[spec.id] = spec.default
+	Setters[spec.id] = apply
+	apply(spec.default)
+end
+
+local function buildSlider(parent, spec, y)
+	local row = create("Frame", {
+		Name = "Slider_" .. tostring(spec.id),
+		BackgroundColor3 = Theme.PanelAlt,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(10, y),
+		Size = UDim2.new(1, -20, 0, 46),
+		ZIndex = 2,
+		Parent = parent,
+	})
+	makeLabel(row, spec.label, UDim2.fromOffset(0, 2), UDim2.new(1, -78, 0, 18), {
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 3,
+	})
+	local valLbl = makeLabel(row, "", UDim2.new(1, -78, 0, 2), UDim2.fromOffset(78, 18), {
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextColor3 = Theme.AccentBright,
+		TextSize = 11,
+		ZIndex = 3,
+	})
+	local track = create("Frame", {
+		Name = "Track",
+		BackgroundColor3 = Theme.Black,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 30),
+		Size = UDim2.new(1, 0, 0, 6),
+		ZIndex = 4,
+		Parent = row,
+	})
+	corner(track, 3)
+	stroke(track, Theme.Border, 1)
+	local fill = create("Frame", {
+		BackgroundColor3 = Theme.Accent,
+		BorderSizePixel = 0,
+		Size = UDim2.new(0, 0, 1, 0),
+		ZIndex = 5,
+		Parent = track,
+	})
+	corner(fill, 3)
+	create("UIGradient", {
+		Color = ColorSequence.new(Theme.AccentDim, Theme.AccentBright),
+		Rotation = 0,
+		Parent = fill,
+	})
+	local thumb = create("Frame", {
+		BackgroundColor3 = Theme.White,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0, 0, 0.5, 0),
+		Size = UDim2.fromOffset(14, 14),
+		ZIndex = 6,
+		Parent = track,
+	})
+	corner(thumb, 7)
+	stroke(thumb, Theme.Accent, 2)
+	local hit = create("TextButton", {
+		Name = "Hit",
+		Text = "",
+		AutoButtonColor = false,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromScale(1, 1),
+		ZIndex = 10,
 		Parent = row,
 	})
 
 	local decimals = spec.decimals or 0
-	local minValue, maxValue = spec.min, spec.max
-
-	local function apply(value)
-		local alpha = (maxValue > minValue) and math.clamp((value - minValue) / (maxValue - minValue), 0, 1) or 0
-		State[spec.id] = value
-		fill.Size = UDim2.fromScale(alpha, 1)
-		knob.Position = UDim2.new(alpha, 0, 0.5, 0)
-		valueLabel.Text = formatNumber(value, decimals)
+	local mult = 10 ^ decimals
+	local function formatValue(v)
+		return string.format("%." .. tostring(decimals) .. "f", v)
 	end
-
+	local function clampValue(v)
+		v = tonumber(v)
+		if not v then
+			v = spec.default
+		end
+		return math.clamp(v, spec.min, spec.max)
+	end
+	local function apply(v)
+		v = clampValue(v)
+		State[spec.id] = v
+		local pct = 0
+		if spec.max > spec.min then
+			pct = (v - spec.min) / (spec.max - spec.min)
+		end
+		pct = math.clamp(pct, 0, 1)
+		fill.Size = UDim2.new(pct, 0, 1, 0)
+		thumb.Position = UDim2.new(pct, 0, 0.5, 0)
+		valLbl.Text = formatValue(v)
+	end
 	local function updateFromX(x)
-		local absPos, absSize = track.AbsolutePosition, track.AbsoluteSize
-		local alpha = math.clamp((x - absPos.X) / math.max(absSize.X, 1), 0, 1)
-		local raw = minValue + (maxValue - minValue) * alpha
-		local mult = 10 ^ decimals
-		local value = math.floor(raw * mult + 0.5) / mult
-		apply(value)
-		onChange(spec.id, value)
+		local absX = track.AbsolutePosition.X
+		local w = track.AbsoluteSize.X
+		if w <= 0 then
+			return
+		end
+		local pct = math.clamp((x - absX) / w, 0, 1)
+		local raw = spec.min + pct * (spec.max - spec.min)
+		local snapped = math.floor(raw * mult + 0.5) / mult
+		apply(snapped)
 	end
 
-	apply(spec.default)
-	Setters[spec.id] = function(value)
-		apply(value)
-	end
-
+	hit.MouseEnter:Connect(function()
+		row.BackgroundTransparency = 0.55
+	end)
+	hit.MouseLeave:Connect(function()
+		row.BackgroundTransparency = 1
+	end)
 	hit.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
 			activeSlider = { update = updateFromX }
 			updateFromX(input.Position.X)
+			scheduleSave()
 		end
 	end)
+
+	Defaults[spec.id] = spec.default
+	Setters[spec.id] = apply
+	apply(spec.default)
 end
 
-local function buildDropdown(parent, spec, order)
+local function buildDropdown(parent, spec, y)
 	local row = create("Frame", {
-		Name = spec.id,
+		Name = "Dropdown_" .. tostring(spec.id),
+		BackgroundColor3 = Theme.PanelAlt,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 34),
-		LayoutOrder = order,
+		Position = UDim2.fromOffset(10, y),
+		Size = UDim2.new(1, -20, 0, 36),
+		ZIndex = 2,
 		Parent = parent,
 	})
-
-	create("TextLabel", {
-		Name = "Label",
-		Text = spec.label,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 13,
-		TextColor3 = Theme.TextSoft,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		BackgroundTransparency = 1,
-		Size = UDim2.new(1, -134, 1, 0),
-		Parent = row,
+	makeLabel(row, spec.label, UDim2.fromOffset(0, 0), UDim2.new(1, -166, 1, 0), {
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 3,
 	})
-
 	local box = create("TextButton", {
 		Name = "Box",
 		Text = "",
 		AutoButtonColor = false,
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, 0, 0.5, 0),
-		Size = UDim2.fromOffset(126, 28),
-		BackgroundColor3 = Theme.ElementBg,
+		BackgroundColor3 = Theme.Element,
 		BorderSizePixel = 0,
+		Position = UDim2.new(1, -158, 0.5, -13),
+		Size = UDim2.fromOffset(158, 26),
+		ZIndex = 4,
 		Parent = row,
 	})
-	corner(box, 6)
-	local boxStroke = create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Transparency = 0.93, Parent = box })
-	create("UIPadding", { PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 22), Parent = box })
-
-	local valueLabel = create("TextLabel", {
-		Name = "Value",
-		Text = tostring(spec.default),
-		Font = Enum.Font.GothamMedium,
-		TextSize = 12,
-		TextColor3 = Theme.TextActive,
-		TextXAlignment = Enum.TextXAlignment.Left,
+	corner(box, 2)
+	local boxStroke = stroke(box, Theme.Border, 1)
+	local valueLbl = makeLabel(box, "", UDim2.fromOffset(8, 0), UDim2.new(1, -28, 1, 0), {
+		TextSize = 11,
 		TextTruncate = Enum.TextTruncate.AtEnd,
-		BackgroundTransparency = 1,
-		Size = UDim2.fromScale(1, 1),
-		Parent = box,
+		ZIndex = 5,
+	})
+	makeLabel(box, "▾", UDim2.new(1, -18, 0, 0), UDim2.fromOffset(14, 26), {
+		TextSize = 10,
+		TextColor3 = Theme.AccentBright,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		ZIndex = 5,
 	})
 
-	create("TextLabel", {
-		Name = "Arrow",
-		Text = "▼",
-		Font = Enum.Font.GothamBold,
-		TextSize = 8,
-		TextColor3 = Theme.TextDefault,
-		BackgroundTransparency = 1,
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, -9, 0.5, 0),
-		Size = UDim2.fromOffset(10, 10),
-		Parent = box,
-	})
-
-	State[spec.id] = spec.default
-	Setters[spec.id] = function(value)
-		State[spec.id] = value
-		valueLabel.Text = tostring(value)
+	local function resolve(v)
+		for _, opt in ipairs(spec.options) do
+			if opt == v then
+				return opt
+			end
+		end
+		return spec.default or spec.options[1]
+	end
+	local function apply(v)
+		local resolved = resolve(v)
+		State[spec.id] = resolved
+		valueLbl.Text = tostring(resolved)
 	end
 
-	box.MouseEnter:Connect(function()
-		box.BackgroundColor3 = Theme.ElementHover
-		boxStroke.Transparency = 0.85
-	end)
-	box.MouseLeave:Connect(function()
-		box.BackgroundColor3 = Theme.ElementBg
-		boxStroke.Transparency = 0.93
-	end)
-
-	box.Activated:Connect(function()
-		beginPopup()
-
-		local count = #spec.options
-		local itemH, itemGap, pad = 26, 2, 6
-		local width = 150
-		local contentH = count * itemH + math.max(count - 1, 0) * itemGap
-		local fullH = contentH + pad * 2
-		local height = math.min(fullH, 320)
+	local function openDropdown()
+		beginPopup(spec.id)
+		local options = spec.options
+		local itemH = 26
+		local visibleCount = math.min(#options, 8)
+		local w = 172
+		local h = visibleCount * itemH + 4
+		local vp = gui.AbsoluteSize
+		local bx, by = box.AbsolutePosition.X, box.AbsolutePosition.Y
+		local bw = box.AbsoluteSize.X
+		local x = math.clamp(bx + bw - w, 4, math.max(4, vp.X - w - 4))
+		local yPos = by + box.AbsoluteSize.Y + 2
+		if yPos + h > vp.Y - 4 then
+			yPos = by - h - 2
+		end
+		yPos = math.clamp(yPos, 4, math.max(4, vp.Y - h - 4))
 
 		local popup = create("Frame", {
 			Name = "DropdownPopup",
-			Active = true,
 			BackgroundColor3 = Theme.PopupBg,
 			BorderSizePixel = 0,
-			Size = UDim2.fromOffset(width, height),
-			ZIndex = 202,
+			Position = UDim2.fromOffset(x, yPos),
+			Size = UDim2.fromOffset(w, h),
+			ZIndex = 2,
 			Parent = overlay,
 		})
+		corner(popup, 2)
+		stroke(popup, Theme.AccentDim, 1)
 		popupFrame = popup
-		corner(popup, 8)
-		create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Transparency = 0.9, Parent = popup })
 
 		local scroll = create("ScrollingFrame", {
 			Name = "List",
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(pad, pad),
-			Size = UDim2.new(1, -pad * 2, 1, -pad * 2),
-			CanvasSize = UDim2.fromOffset(0, contentH),
-			ScrollingDirection = Enum.ScrollingDirection.Y,
-			ScrollingEnabled = true,
-			ScrollBarThickness = 3,
+			Position = UDim2.fromOffset(2, 2),
+			Size = UDim2.new(1, -4, 1, -4),
+			CanvasSize = UDim2.new(0, 0, 0, #options * itemH),
+			ScrollBarThickness = 2,
 			ScrollBarImageColor3 = Theme.Accent,
-			ScrollBarImageTransparency = 0.4,
-			ClipsDescendants = true,
+			ScrollingDirection = Enum.ScrollingDirection.Y,
+			ElasticBehavior = Enum.ElasticBehavior.Never,
+			ZIndex = 3,
 			Parent = popup,
 		})
-		create("UIListLayout", {
-			FillDirection = Enum.FillDirection.Vertical,
-			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, itemGap),
-			Parent = scroll,
-		})
 
-		for i, option in ipairs(spec.options) do
-			local selected = (State[spec.id] == option)
+		for i, opt in ipairs(options) do
+			local selected = State[spec.id] == opt
 			local item = create("TextButton", {
-				Name = "Item_" .. tostring(i),
-				Text = option,
+				Name = "Option",
+				Text = "",
 				AutoButtonColor = false,
-				Font = selected and Enum.Font.GothamBold or Enum.Font.GothamMedium,
-				TextSize = 12,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				TextColor3 = selected and Theme.DarkText or Theme.TextSoft,
-				BackgroundColor3 = selected and Theme.Accent or Color3.fromRGB(255, 255, 255),
-				BackgroundTransparency = selected and 0 or 1,
+				BackgroundColor3 = selected and Theme.AccentDark or Theme.PopupBg,
+				BackgroundTransparency = selected and 0.15 or 0,
 				BorderSizePixel = 0,
-				Size = UDim2.new(1, -6, 0, itemH),
-				LayoutOrder = i,
+				Position = UDim2.fromOffset(0, (i - 1) * itemH),
+				Size = UDim2.new(1, 0, 0, itemH),
+				ZIndex = 4,
 				Parent = scroll,
 			})
-			corner(item, 5)
-			create("UIPadding", { PaddingLeft = UDim.new(0, 8), Parent = item })
-
+			makeLabel(item, tostring(opt), UDim2.fromOffset(10, 0), UDim2.new(1, -14, 1, 0), {
+				TextSize = 11,
+				TextColor3 = selected and Theme.AccentBright or Theme.TextSoft,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				ZIndex = 5,
+			})
+			if selected then
+				create("Frame", {
+					BackgroundColor3 = Theme.Accent,
+					BorderSizePixel = 0,
+					Position = UDim2.fromOffset(0, 4),
+					Size = UDim2.fromOffset(2, itemH - 8),
+					ZIndex = 6,
+					Parent = item,
+				})
+			end
 			item.MouseEnter:Connect(function()
 				if not selected then
-					item.BackgroundTransparency = 0.92
+					item.BackgroundColor3 = Theme.ElementHover
 				end
 			end)
 			item.MouseLeave:Connect(function()
 				if not selected then
-					item.BackgroundTransparency = 1
+					item.BackgroundColor3 = Theme.PopupBg
 				end
 			end)
 			item.Activated:Connect(function()
-				State[spec.id] = option
-				valueLabel.Text = option
-				onChange(spec.id, option)
+				apply(opt)
 				closePopup()
+				scheduleSave()
 			end)
 		end
+	end
 
-		local vp = gui.AbsoluteSize
-		local px = box.AbsolutePosition.X + box.AbsoluteSize.X - width
-		local py = box.AbsolutePosition.Y + box.AbsoluteSize.Y + 4
-		if py + height > vp.Y - 8 then
-			py = box.AbsolutePosition.Y - height - 4
-		end
-		px = math.clamp(px, 8, math.max(8, vp.X - width - 8))
-		py = math.clamp(py, 8, math.max(8, vp.Y - height - 8))
-		popup.Position = UDim2.fromOffset(px, py)
+	box.MouseEnter:Connect(function()
+		boxStroke.Color = Theme.Accent
+		box.BackgroundColor3 = Theme.PanelAlt
 	end)
+	box.MouseLeave:Connect(function()
+		boxStroke.Color = Theme.Border
+		box.BackgroundColor3 = Theme.Element
+	end)
+	box.Activated:Connect(function()
+		if openPopupId == spec.id then
+			closePopup()
+		else
+			openDropdown()
+		end
+	end)
+
+	Defaults[spec.id] = spec.default
+	Setters[spec.id] = apply
+	apply(spec.default)
 end
 
-local PALETTE = {
-	Color3.fromRGB(255, 255, 255), Color3.fromRGB(180, 180, 180), Color3.fromRGB(120, 120, 120), Color3.fromRGB(40, 40, 40),
-	Color3.fromRGB(255, 70, 70), Color3.fromRGB(255, 150, 60), Color3.fromRGB(255, 230, 80), Color3.fromRGB(80, 220, 100),
-	Color3.fromRGB(70, 230, 180), Color3.fromRGB(80, 200, 255), Color3.fromRGB(90, 120, 255), Color3.fromRGB(120, 80, 255),
-	Color3.fromRGB(173, 143, 233), Color3.fromRGB(255, 110, 200), Color3.fromRGB(160, 100, 70), Color3.fromRGB(0, 0, 0),
+local PRESET_COLORS = {
+	{ 139, 92, 246 }, { 176, 146, 255 }, { 99, 102, 241 }, { 192, 132, 252 }, { 124, 58, 237 }, { 76, 29, 149 },
+	{ 255, 255, 255 }, { 208, 206, 218 }, { 150, 148, 166 }, { 88, 86, 102 }, { 38, 36, 48 }, { 0, 0, 0 },
+	{ 224, 72, 104 }, { 244, 114, 182 }, { 250, 204, 21 }, { 34, 197, 94 }, { 56, 189, 248 }, { 249, 115, 22 },
 }
 
-local function buildMiniSlider(parent, y, labelText, initial, onInput)
-	create("TextLabel", {
-		Text = labelText,
-		Font = Enum.Font.GothamBold,
-		TextSize = 11,
-		TextColor3 = Theme.TextDefault,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(10, y),
-		Size = UDim2.fromOffset(14, 18),
-		Parent = parent,
-	})
-
-	local track = create("Frame", {
-		Position = UDim2.fromOffset(28, y + 6),
-		Size = UDim2.fromOffset(150, 6),
-		BackgroundColor3 = Theme.ElementBg,
-		BorderSizePixel = 0,
-		Parent = parent,
-	})
-	corner(track, 3)
-
-	local fill = create("Frame", {
-		Size = UDim2.fromScale(initial / 255, 1),
-		BackgroundColor3 = Theme.Accent,
-		BorderSizePixel = 0,
-		Parent = track,
-	})
-	corner(fill, 3)
-
-	local knob = create("Frame", {
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(initial / 255, 0, 0.5, 0),
-		Size = UDim2.fromOffset(12, 12),
-		BackgroundColor3 = Theme.Accent,
-		BorderSizePixel = 0,
-		Parent = track,
-	})
-	create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = knob })
-
-	local valueLabel = create("TextLabel", {
-		Text = tostring(initial),
-		Font = Enum.Font.GothamMedium,
-		TextSize = 11,
-		TextColor3 = Theme.TextSoft,
-		TextXAlignment = Enum.TextXAlignment.Right,
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(182, y),
-		Size = UDim2.fromOffset(32, 18),
-		Parent = parent,
-	})
-
-	local hit = create("TextButton", {
-		Text = "",
-		AutoButtonColor = false,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(22, y - 4),
-		Size = UDim2.fromOffset(162, 26),
-		Parent = parent,
-	})
-
-	local function setVisual(v)
-		v = math.clamp(math.floor(v + 0.5), 0, 255)
-		fill.Size = UDim2.fromScale(v / 255, 1)
-		knob.Position = UDim2.new(v / 255, 0, 0.5, 0)
-		valueLabel.Text = tostring(v)
-	end
-
-	local function updateFromX(x)
-		local absPos, absSize = track.AbsolutePosition, track.AbsoluteSize
-		local alpha = math.clamp((x - absPos.X) / math.max(absSize.X, 1), 0, 1)
-		local v = math.floor(alpha * 255 + 0.5)
-		setVisual(v)
-		onInput(v)
-	end
-
-	hit.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			activeSlider = { update = updateFromX }
-			updateFromX(input.Position.X)
-		end
-	end)
-
-	return setVisual
+local function toHex(color)
+	return string.format("#%02X%02X%02X", math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5))
 end
 
-local function buildColorPicker(parent, spec, order)
+local function luminance(color)
+	return color.R * 0.299 + color.G * 0.587 + color.B * 0.114
+end
+
+local function buildColorPicker(parent, spec, y)
 	local row = create("Frame", {
-		Name = spec.id,
+		Name = "Color_" .. tostring(spec.id),
+		BackgroundColor3 = Theme.PanelAlt,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 34),
-		LayoutOrder = order,
+		Position = UDim2.fromOffset(10, y),
+		Size = UDim2.new(1, -20, 0, 36),
+		ZIndex = 2,
 		Parent = parent,
 	})
-
-	create("TextLabel", {
-		Name = "Label",
-		Text = spec.label,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 13,
-		TextColor3 = Theme.TextSoft,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		BackgroundTransparency = 1,
-		Size = UDim2.new(1, -86, 1, 0),
-		Parent = row,
+	makeLabel(row, spec.label, UDim2.fromOffset(0, 0), UDim2.new(1, -112, 1, 0), {
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 3,
 	})
-
 	local swatch = create("TextButton", {
 		Name = "Swatch",
 		Text = "",
 		AutoButtonColor = false,
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, 0, 0.5, 0),
-		Size = UDim2.fromOffset(76, 26),
 		BackgroundColor3 = spec.default,
 		BorderSizePixel = 0,
+		Position = UDim2.new(1, -100, 0.5, -12),
+		Size = UDim2.fromOffset(100, 24),
+		ZIndex = 4,
 		Parent = row,
 	})
-	corner(swatch, 6)
-	local swatchStroke = create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Transparency = 0.85, Parent = swatch })
+	corner(swatch, 2)
+	local swatchStroke = stroke(swatch, Theme.Border, 1)
+	local swatchLbl = makeLabel(swatch, "", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), {
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextSize = 10,
+		ZIndex = 5,
+	})
 
-	State[spec.id] = spec.default
-	Setters[spec.id] = function(value)
-		State[spec.id] = value
-		swatch.BackgroundColor3 = value
+	local syncPopup = nil
+	local function apply(v)
+		local color = v
+		if typeof(color) ~= "Color3" and type(color) == "table" and color.R ~= nil and color.G ~= nil and color.B ~= nil then
+			color = Color3.new(color.R, color.G, color.B)
+		end
+		if typeof(color) ~= "Color3" then
+			color = spec.default
+		end
+		color = Color3.new(math.clamp(color.R, 0, 1), math.clamp(color.G, 0, 1), math.clamp(color.B, 0, 1))
+		State[spec.id] = color
+		swatch.BackgroundColor3 = color
+		swatchLbl.Text = toHex(color)
+		swatchLbl.TextColor3 = luminance(color) > 0.55 and Theme.Black or Theme.Text
+		if syncPopup then
+			syncPopup(color)
+		end
 	end
 
-	swatch.MouseEnter:Connect(function()
-		swatchStroke.Transparency = 0.55
-	end)
-	swatch.MouseLeave:Connect(function()
-		swatchStroke.Transparency = 0.85
-	end)
+	local function openPopup()
+		beginPopup(spec.id)
+		local POP_W = 220
+		local PAD = 10
+		local itemSize, gap = 30, 4
+		local rows = 3
+		local gridH = rows * itemSize + (rows - 1) * gap
+		local channelsH = 3 * 24
+		local totalH = PAD + 18 + 8 + gridH + 10 + channelsH + PAD
+		local vp = gui.AbsoluteSize
+		local sx, sy = swatch.AbsolutePosition.X, swatch.AbsolutePosition.Y
+		local x = math.clamp(sx + swatch.AbsoluteSize.X - POP_W, 4, math.max(4, vp.X - POP_W - 4))
+		local yPos = sy + swatch.AbsoluteSize.Y + 2
+		if yPos + totalH > vp.Y - 4 then
+			yPos = sy - totalH - 2
+		end
+		yPos = math.clamp(yPos, 4, math.max(4, vp.Y - totalH - 4))
 
-	swatch.Activated:Connect(function()
-		beginPopup()
-
-		local W, H = 224, 196
-		local panel = create("Frame", {
-			Name = "ColorPicker",
-			Active = true,
+		local popup = create("Frame", {
+			Name = "ColorPopup",
 			BackgroundColor3 = Theme.PopupBg,
 			BorderSizePixel = 0,
-			Size = UDim2.fromOffset(W, H),
-			ZIndex = 202,
+			Position = UDim2.fromOffset(x, yPos),
+			Size = UDim2.fromOffset(POP_W, totalH),
+			ZIndex = 2,
 			Parent = overlay,
 		})
-		popupFrame = panel
-		corner(panel, 10)
-		create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Transparency = 0.9, Parent = panel })
+		corner(popup, 2)
+		stroke(popup, Theme.AccentDim, 1)
+		popupFrame = popup
 
-		local preview = create("Frame", {
-			Name = "Preview",
-			Position = UDim2.fromOffset(10, 10),
-			Size = UDim2.fromOffset(204, 30),
-			BackgroundColor3 = State[spec.id],
-			BorderSizePixel = 0,
-			Parent = panel,
-		})
-		corner(preview, 6)
-
-		local hex = create("TextLabel", {
-			Name = "Hex",
-			Text = "",
-			Font = Enum.Font.GothamBold,
-			TextSize = 13,
-			TextColor3 = Theme.TextActive,
-			BackgroundTransparency = 1,
-			Size = UDim2.fromScale(1, 1),
-			Parent = preview,
+		local hexLbl = makeLabel(popup, "", UDim2.fromOffset(PAD, PAD), UDim2.new(1, -PAD * 2, 0, 16), {
+			TextColor3 = Theme.TextSoft,
+			TextSize = 11,
+			ZIndex = 4,
 		})
 
-		local function getRGB()
-			local c = State[spec.id]
-			return math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5)
-		end
-
-		local setR, setG, setB
-
-		local function applyColor(col, silent)
-			State[spec.id] = col
-			swatch.BackgroundColor3 = col
-			preview.BackgroundColor3 = col
-
-			local r, g, b = math.floor(col.R * 255 + 0.5), math.floor(col.G * 255 + 0.5), math.floor(col.B * 255 + 0.5)
-			hex.Text = string.format("#%02X%02X%02X", r, g, b)
-			local lum = 0.299 * r + 0.587 * g + 0.114 * b
-			hex.TextColor3 = lum > 150 and Theme.DarkText or Theme.TextActive
-
-			if setR then setR(r) end
-			if setG then setG(g) end
-			if setB then setB(b) end
-
-			if not silent then
-				onChange(spec.id, col)
-			end
-		end
-
-		local function setChannel(channel, v)
-			local r, g, b = getRGB()
-			if channel == "R" then
-				r = v
-			elseif channel == "G" then
-				g = v
-			else
-				b = v
-			end
-			applyColor(Color3.fromRGB(r, g, b))
-		end
-
-		local r0, g0, b0 = getRGB()
-		setR = buildMiniSlider(panel, 50, "R", r0, function(v) setChannel("R", v) end)
-		setG = buildMiniSlider(panel, 78, "G", g0, function(v) setChannel("G", v) end)
-		setB = buildMiniSlider(panel, 106, "B", b0, function(v) setChannel("B", v) end)
-
-		for i, col in ipairs(PALETTE) do
-			local colIndex = (i - 1) % 8
-			local rowIndex = math.floor((i - 1) / 8)
-			local sw = create("TextButton", {
-				Name = "Palette_" .. tostring(i),
+		local gridY = PAD + 18 + 8
+		for i, rgb in ipairs(PRESET_COLORS) do
+			local col = (i - 1) % 6
+			local rowI = math.floor((i - 1) / 6)
+			local cell = create("TextButton", {
+				Name = "Preset",
 				Text = "",
 				AutoButtonColor = false,
-				BackgroundColor3 = col,
+				BackgroundColor3 = Color3.fromRGB(rgb[1], rgb[2], rgb[3]),
 				BorderSizePixel = 0,
-				Position = UDim2.fromOffset(10 + colIndex * 26, 138 + rowIndex * 26),
-				Size = UDim2.fromOffset(22, 22),
-				Parent = panel,
+				Position = UDim2.fromOffset(PAD + col * (itemSize + gap), gridY + rowI * (itemSize + gap)),
+				Size = UDim2.fromOffset(itemSize, itemSize),
+				ZIndex = 4,
+				Parent = popup,
 			})
-			corner(sw, 5)
-			create("UIStroke", { Color = Color3.fromRGB(255, 255, 255), Transparency = 0.85, Parent = sw })
-			sw.Activated:Connect(function()
-				applyColor(col)
+			corner(cell, 2)
+			local cellStroke = stroke(cell, Theme.Border, 1)
+			cell.MouseEnter:Connect(function()
+				cellStroke.Color = Theme.AccentBright
+			end)
+			cell.MouseLeave:Connect(function()
+				cellStroke.Color = Theme.Border
+			end)
+			cell.Activated:Connect(function()
+				apply(Color3.fromRGB(rgb[1], rgb[2], rgb[3]))
+				scheduleSave()
 			end)
 		end
 
-		applyColor(State[spec.id], true)
+		local channelsY = gridY + gridH + 10
+		local channelUpdaters = {}
 
-		local vp = gui.AbsoluteSize
-		local px = swatch.AbsolutePosition.X + swatch.AbsoluteSize.X - W
-		local py = swatch.AbsolutePosition.Y + swatch.AbsoluteSize.Y + 6
-		if py + H > vp.Y - 8 then
-			py = swatch.AbsolutePosition.Y - H - 6
+		local function makeChannel(channel, idx, labelText)
+			local ry = channelsY + (idx - 1) * 24
+			makeLabel(popup, labelText, UDim2.fromOffset(PAD, ry), UDim2.fromOffset(12, 24), {
+				TextColor3 = Theme.TextSoft,
+				TextSize = 10,
+				ZIndex = 4,
+			})
+			local trackX = PAD + 16
+			local trackW = POP_W - PAD * 2 - 16 - 40
+			local track = create("Frame", {
+				BackgroundColor3 = Theme.Black,
+				BorderSizePixel = 0,
+				Position = UDim2.fromOffset(trackX, ry + 9),
+				Size = UDim2.fromOffset(trackW, 6),
+				ZIndex = 4,
+				Parent = popup,
+			})
+			corner(track, 1)
+			stroke(track, Theme.Border, 1)
+			local fill = create("Frame", {
+				BackgroundColor3 = Theme.Accent,
+				BorderSizePixel = 0,
+				Size = UDim2.new(0, 0, 1, 0),
+				ZIndex = 5,
+				Parent = track,
+			})
+			corner(fill, 1)
+			local thumb = create("Frame", {
+				BackgroundColor3 = Theme.AccentBright,
+				BorderSizePixel = 0,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(0, 0, 0.5, 0),
+				Size = UDim2.fromOffset(6, 14),
+				ZIndex = 6,
+				Parent = track,
+			})
+			corner(thumb, 1)
+			local valLbl = makeLabel(popup, "0", UDim2.fromOffset(POP_W - PAD - 36, ry), UDim2.fromOffset(36, 24), {
+				TextXAlignment = Enum.TextXAlignment.Right,
+				TextColor3 = Theme.AccentBright,
+				TextSize = 10,
+				ZIndex = 4,
+			})
+			local hit = create("TextButton", {
+				Name = "ChannelHit",
+				Text = "",
+				AutoButtonColor = false,
+				BackgroundTransparency = 1,
+				BorderSizePixel = 0,
+				Position = UDim2.fromOffset(trackX - 4, ry),
+				Size = UDim2.fromOffset(trackW + 8, 24),
+				ZIndex = 10,
+				Parent = popup,
+			})
+
+			local function setFromX(px)
+				local absX = track.AbsolutePosition.X
+				local w = track.AbsoluteSize.X
+				if w <= 0 then
+					return
+				end
+				local pct = math.clamp((px - absX) / w, 0, 1)
+				local v = math.floor(pct * 255 + 0.5) / 255
+				local cur = State[spec.id]
+				local newColor
+				if channel == "R" then
+					newColor = Color3.new(v, cur.G, cur.B)
+				elseif channel == "G" then
+					newColor = Color3.new(cur.R, v, cur.B)
+				else
+					newColor = Color3.new(cur.R, cur.G, v)
+				end
+				apply(newColor)
+			end
+
+			hit.InputBegan:Connect(function(input)
+				if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+					activeSlider = { update = setFromX }
+					setFromX(input.Position.X)
+					scheduleSave()
+				end
+			end)
+
+			local function sync(color)
+				local v = color.B
+				if channel == "R" then
+					v = color.R
+				elseif channel == "G" then
+					v = color.G
+				end
+				fill.Size = UDim2.new(v, 0, 1, 0)
+				thumb.Position = UDim2.new(v, 0, 0.5, 0)
+				valLbl.Text = tostring(math.floor(v * 255 + 0.5))
+			end
+			channelUpdaters[#channelUpdaters + 1] = sync
 		end
-		px = math.clamp(px, 8, math.max(8, vp.X - W - 8))
-		py = math.clamp(py, 8, math.max(8, vp.Y - H - 8))
-		panel.Position = UDim2.fromOffset(px, py)
-	end)
-end
 
-local function buildTextbox(parent, spec, order)
-	local row = create("Frame", {
-		Name = spec.id,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 34),
-		LayoutOrder = order,
-		Parent = parent,
-	})
+		makeChannel("R", 1, "R")
+		makeChannel("G", 2, "G")
+		makeChannel("B", 3, "B")
 
-	create("TextLabel", {
-		Name = "Label",
-		Text = spec.label,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 14,
-		TextColor3 = Theme.TextSoft,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		BackgroundTransparency = 1,
-		Size = UDim2.new(1, -150, 1, 0),
-		Parent = row,
-	})
-
-	State[spec.id] = spec.default
-
-	local box = create("TextBox", {
-		Name = "Box",
-		Text = tostring(spec.default),
-		PlaceholderText = spec.placeholder or "...",
-		ClearTextOnFocus = false,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 12,
-		TextColor3 = Theme.TextActive,
-		PlaceholderColor3 = Theme.TextDim,
-		TextXAlignment = Enum.TextXAlignment.Left,
-		BackgroundColor3 = Theme.ElementBg,
-		BorderSizePixel = 0,
-		AnchorPoint = Vector2.new(1, 0.5),
-		Position = UDim2.new(1, 0, 0.5, 0),
-		Size = UDim2.fromOffset(142, 28),
-		Parent = row,
-	})
-	corner(box, 6)
-	create("UIPadding", { PaddingLeft = UDim.new(0, 9), PaddingRight = UDim.new(0, 9), Parent = box })
-	local stroke = create("UIStroke", { Color = Theme.Accent, Transparency = 1, Parent = box })
-
-	Setters[spec.id] = function(value)
-		State[spec.id] = value
-		box.Text = tostring(value)
+		syncPopup = function(color)
+			hexLbl.Text = toHex(color)
+			for _, fn in ipairs(channelUpdaters) do
+				fn(color)
+			end
+		end
+		popupCleanup = function()
+			syncPopup = nil
+			activeSlider = nil
+		end
+		apply(State[spec.id])
 	end
 
-	box.Focused:Connect(function()
-		stroke.Transparency = 0.15
+	swatch.MouseEnter:Connect(function()
+		swatchStroke.Color = Theme.Accent
 	end)
-	box.FocusLost:Connect(function()
-		stroke.Transparency = 1
-		State[spec.id] = box.Text
-		onChange(spec.id, box.Text)
+	swatch.MouseLeave:Connect(function()
+		swatchStroke.Color = Theme.Border
 	end)
+	swatch.Activated:Connect(function()
+		if openPopupId == spec.id then
+			closePopup()
+		else
+			openPopup()
+		end
+	end)
+
+	Defaults[spec.id] = spec.default
+	Setters[spec.id] = apply
+	apply(spec.default)
 end
 
-local function buildButton(parent, spec, order)
-	local btn = create("TextButton", {
-		Name = spec.id,
-		Text = spec.label,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 14,
-		TextColor3 = Theme.TextActive,
-		AutoButtonColor = false,
-		BackgroundColor3 = Theme.ElementBg,
+local function buildTextbox(parent, spec, y)
+	local row = create("Frame", {
+		Name = "Textbox_" .. tostring(spec.id),
+		BackgroundColor3 = Theme.PanelAlt,
+		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Size = UDim2.new(1, 0, 0, 36),
-		LayoutOrder = order,
+		Position = UDim2.fromOffset(10, y),
+		Size = UDim2.new(1, -20, 0, 36),
+		ZIndex = 2,
+		Parent = parent,
+	})
+	makeLabel(row, spec.label, UDim2.fromOffset(0, 0), UDim2.new(1, -166, 1, 0), {
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 3,
+	})
+	local box = create("Frame", {
+		Name = "Box",
+		BackgroundColor3 = Theme.Element,
+		BorderSizePixel = 0,
+		Position = UDim2.new(1, -158, 0.5, -13),
+		Size = UDim2.fromOffset(158, 26),
+		ZIndex = 4,
+		Parent = row,
+	})
+	corner(box, 2)
+	local boxStroke = stroke(box, Theme.Border, 1)
+	local input = create("TextBox", {
+		Name = "Input",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(8, 0),
+		Size = UDim2.new(1, -16, 1, 0),
+		Text = "",
+		PlaceholderText = "...",
+		PlaceholderColor3 = Theme.TextMuted,
+		ClearTextOnFocus = false,
+		Font = Enum.Font.RobotoMono,
+		TextSize = 11,
+		TextColor3 = Theme.Text,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		ZIndex = 5,
+		Parent = box,
+	})
+
+	local function apply(v)
+		local text = tostring(v == nil and "" or v)
+		State[spec.id] = text
+		input.Text = text
+	end
+
+	input.Focused:Connect(function()
+		boxStroke.Color = Theme.Accent
+		box.BackgroundColor3 = Theme.PanelAlt
+	end)
+	input.FocusLost:Connect(function()
+		boxStroke.Color = Theme.Border
+		box.BackgroundColor3 = Theme.Element
+		apply(input.Text)
+		scheduleSave()
+	end)
+
+	Defaults[spec.id] = spec.default
+	Setters[spec.id] = apply
+	apply(spec.default)
+end
+
+local function buildButton(parent, spec, y)
+	local btn = create("TextButton", {
+		Name = "Button_" .. tostring(spec.id),
+		Text = "",
+		AutoButtonColor = false,
+		BackgroundColor3 = Theme.Element,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(10, y + 2),
+		Size = UDim2.new(1, -20, 0, 32),
+		ZIndex = 2,
 		Parent = parent,
 	})
 	corner(btn, 6)
-
+	local btnStroke = stroke(btn, Theme.AccentDim, 1, 0.15)
+	local btnGrad = create("UIGradient", {
+		Color = ColorSequence.new(Color3.fromRGB(34, 26, 58), Color3.fromRGB(18, 15, 30)),
+		Rotation = 90,
+		Parent = btn,
+	})
+	local lbl = makeLabel(btn, string.upper(spec.label), UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), {
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextSize = 11,
+		Font = Enum.Font.GothamSemibold,
+		ZIndex = 3,
+	})
 	btn.MouseEnter:Connect(function()
-		btn.BackgroundColor3 = Theme.Accent
-		btn.TextColor3 = Theme.DarkText
+		btnGrad.Color = ColorSequence.new(Color3.fromRGB(88, 54, 170), Color3.fromRGB(42, 28, 82))
+		btnStroke.Color = Theme.Accent
+		lbl.TextColor3 = Theme.AccentBright
 	end)
 	btn.MouseLeave:Connect(function()
-		btn.BackgroundColor3 = Theme.ElementBg
-		btn.TextColor3 = Theme.TextActive
+		btnGrad.Color = ColorSequence.new(Color3.fromRGB(34, 26, 58), Color3.fromRGB(18, 15, 30))
+		btnStroke.Color = Theme.AccentDim
+		lbl.TextColor3 = Theme.Text
 	end)
 	btn.Activated:Connect(function()
-		local action = Actions[spec.action]
-		if action then
-			pcall(action)
+		local fn = Actions[spec.action]
+		if fn then
+			fn()
 		end
-		onChange(spec.id, true)
 	end)
 end
 
-local function buildNote(parent, spec, order)
-	create("TextLabel", {
-		Name = "Note",
-		Text = spec.label,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 12,
-		TextColor3 = Theme.TextDim,
+local function buildNote(parent, spec, y)
+	local h = noteHeight(spec.label)
+	makeLabel(parent, spec.label, UDim2.fromOffset(10, y + 1), UDim2.new(1, -20, 0, h - 2), {
 		TextWrapped = true,
-		TextXAlignment = Enum.TextXAlignment.Left,
+		TextSize = 10,
+		TextColor3 = Theme.TextDim,
 		TextYAlignment = Enum.TextYAlignment.Top,
-		BackgroundTransparency = 1,
-		Size = UDim2.new(1, 0, 0, 34),
-		LayoutOrder = order,
-		Parent = parent,
+		ZIndex = 2,
 	})
 end
 
-local BUILDERS = {
+local function buildStatus(parent, spec, y)
+	local row = create("Frame", {
+		Name = "Status_" .. tostring(spec.id),
+		BackgroundColor3 = Theme.Element,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(10, y),
+		Size = UDim2.new(1, -20, 0, 60),
+		ZIndex = 2,
+		Parent = parent,
+	})
+	corner(row, 6)
+	stroke(row, Theme.BorderSoft, 1)
+	makeLabel(row, string.upper(spec.label), UDim2.fromOffset(10, 6), UDim2.new(1, -20, 0, 14), {
+		TextSize = 9,
+		TextColor3 = Theme.TextMuted,
+		ZIndex = 3,
+	})
+	local valueLbl = makeLabel(row, spec.default or "-", UDim2.fromOffset(10, 22), UDim2.new(1, -20, 0, 32), {
+		TextSize = 11,
+		TextColor3 = Theme.AccentBright,
+		TextWrapped = true,
+		TextYAlignment = Enum.TextYAlignment.Top,
+		ZIndex = 3,
+	})
+	StatusLabels[spec.id] = valueLbl
+end
+
+local builders = {
 	toggle = buildToggle,
 	slider = buildSlider,
 	dropdown = buildDropdown,
 	colorpicker = buildColorPicker,
 	textbox = buildTextbox,
 	button = buildButton,
+	status = buildStatus,
 	note = buildNote,
 }
 
---// Menu definition (AirHub tabs + a separate Rivals tab with Wallbang)
+--// Menu definition (Farm is functional; other tabs are inert previews)
 
 local LOCK_PARTS = {
 	"Head", "HumanoidRootPart", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg",
@@ -1180,8 +1322,277 @@ end
 local function Note(label)
 	return { type = "note", label = label }
 end
+local function Status(id, label, default)
+	return { type = "status", id = id, label = label, default = default }
+end
+
+--// Blox Fruits quest database (Sea 1 / Sea 2 / Sea 3)
+
+local function Q(sea, level, id, tier, mob, x, y, z)
+	return { sea = sea, level = level, id = id, tier = tier, mob = mob, x = x, y = y, z = z, label = mob .. " [Lv. " .. level .. "]" }
+end
+
+local QUESTS = {
+	-- Sea 1
+	Q(1, 1, "BanditQuest1", 1, "Bandit", 1059, 16, 1546),
+	Q(1, 10, "JungleQuest", 1, "Monkey", -1598, 37, 153),
+	Q(1, 15, "JungleQuest", 2, "Gorilla", -1598, 37, 153),
+	Q(1, 30, "BuggyQuest1", 1, "Pirate", -1141, 5, 3831),
+	Q(1, 40, "BuggyQuest1", 2, "Brute", -1141, 5, 3831),
+	Q(1, 60, "DesertQuest", 1, "Desert Bandit", 894, 6, 4392),
+	Q(1, 75, "DesertQuest", 2, "Desert Officer", 894, 6, 4392),
+	Q(1, 90, "SnowQuest", 1, "Snow Bandit", 1389, 88, -1298),
+	Q(1, 100, "SnowQuest", 2, "Snowman", 1389, 88, -1298),
+	Q(1, 120, "MarineQuest2", 1, "Chief Petty Officer", -5039, 27, 4324),
+	Q(1, 150, "SkyQuest", 1, "Sky Bandit", -4839, 717, -2619),
+	Q(1, 175, "SkyQuest", 2, "Dark Master", -4839, 717, -2619),
+	Q(1, 190, "PrisonerQuest", 1, "Prisoner", 5308, 2, 475),
+	Q(1, 210, "PrisonerQuest", 2, "Dangerous Prisoner", 5308, 2, 475),
+	Q(1, 250, "ColosseumQuest", 1, "Toga Warrior", -1580, 7, -2986),
+	Q(1, 275, "ColosseumQuest", 2, "Gladiator", -1580, 7, -2986),
+	Q(1, 300, "MagmaQuest", 1, "Military Soldier", -5313, 12, 8515),
+	Q(1, 325, "MagmaQuest", 2, "Military Spy", -5313, 12, 8515),
+	Q(1, 375, "FishmanQuest", 1, "Fishman Warrior", 61122, 18, 1569),
+	Q(1, 400, "FishmanQuest", 2, "Fishman Commando", 61122, 18, 1569),
+	Q(1, 450, "SkyExp1Quest", 1, "God's Guard", -4721, 843, -1949),
+	Q(1, 475, "SkyExp1Quest", 2, "Shanda", -7859, 5544, -381),
+	Q(1, 525, "SkyExp2Quest", 1, "Royal Squad", -7906, 5634, -1411),
+	Q(1, 550, "SkyExp2Quest", 2, "Royal Soldier", -7906, 5634, -1411),
+	Q(1, 625, "FountainQuest", 1, "Galley Pirate", 5259, 37, 4050),
+	Q(1, 650, "FountainQuest", 2, "Galley Captain", 5259, 37, 4050),
+	-- Sea 2
+	Q(2, 700, "Area1Quest", 1, "Raider", -429, 73, 1836),
+	Q(2, 725, "Area1Quest", 2, "Mercenary", -429, 73, 1836),
+	Q(2, 775, "Area2Quest", 1, "Swan Pirate", 638, 73, 918),
+	Q(2, 800, "Area2Quest", 2, "Factory Staff", 638, 73, 918),
+	Q(2, 875, "MarineQuest3", 1, "Marine Lieutenant", -2440, 73, -3216),
+	Q(2, 900, "MarineQuest3", 2, "Marine Captain", -2440, 73, -3216),
+	Q(2, 950, "ZombieQuest", 1, "Zombie", -5497, 48, -795),
+	Q(2, 975, "ZombieQuest", 2, "Vampire", -5497, 48, -795),
+	Q(2, 1000, "SnowMountainQuest", 1, "Snow Trooper", 609, 401, -5372),
+	Q(2, 1050, "SnowMountainQuest", 2, "Winter Warrior", 609, 401, -5372),
+	Q(2, 1100, "IceSideQuest", 1, "Lab Subordinate", -6064, 16, -4902),
+	Q(2, 1125, "IceSideQuest", 2, "Horned Warrior", -6064, 16, -4902),
+	Q(2, 1175, "FireSideQuest", 1, "Magma Ninja", -5428, 16, -5299),
+	Q(2, 1200, "FireSideQuest", 2, "Lava Pirate", -5428, 16, -5299),
+	Q(2, 1250, "ShipQuest1", 1, "Ship Deckhand", 1037, 125, 32911),
+	Q(2, 1275, "ShipQuest1", 2, "Ship Engineer", 1037, 125, 32911),
+	Q(2, 1300, "ShipQuest2", 1, "Ship Steward", 968, 125, 33244),
+	Q(2, 1325, "ShipQuest2", 2, "Ship Officer", 968, 125, 33244),
+	Q(2, 1350, "FrostQuest", 1, "Arctic Warrior", 5667, 26, -6486),
+	Q(2, 1375, "FrostQuest", 2, "Snow Lurker", 5667, 26, -6486),
+	Q(2, 1425, "ForgottenQuest", 1, "Sea Soldier", -3054, 237, -10142),
+	Q(2, 1450, "ForgottenQuest", 2, "Water Fighter", -3054, 237, -10142),
+	-- Sea 3
+	Q(3, 1500, "PiratePortQuest", 1, "Pirate Millionaire", -290, 43, 5580),
+	Q(3, 1525, "PiratePortQuest", 2, "Pistol Billionaire", -290, 43, 5580),
+	Q(3, 1575, "AmazonQuest", 1, "Dragon Crew Warrior", 5832, 51, -1101),
+	Q(3, 1600, "AmazonQuest", 2, "Dragon Crew Archer", 5832, 51, -1101),
+	Q(3, 1625, "AmazonQuest2", 1, "Female Islander", 5446, 601, 749),
+	Q(3, 1650, "AmazonQuest2", 2, "Giant Islander", 5446, 601, 749),
+	Q(3, 1700, "MarineTreeIsland", 1, "Marine Commodore", 2180, 28, -6740),
+	Q(3, 1725, "MarineTreeIsland", 2, "Marine Rear Admiral", 2180, 28, -6740),
+	Q(3, 1775, "DeepForestIsland3", 1, "Fishman Raider", -10581, 331, -8761),
+	Q(3, 1800, "DeepForestIsland3", 2, "Fishman Captain", -10581, 331, -8761),
+	Q(3, 1825, "DeepForestIsland", 1, "Forest Pirate", -13234, 332, -7625),
+	Q(3, 1850, "DeepForestIsland", 2, "Mythological Pirate", -13234, 332, -7625),
+	Q(3, 1900, "DeepForestIsland2", 1, "Jungle Pirate", -12680, 389, -9902),
+	Q(3, 1925, "DeepForestIsland2", 2, "Musketeer Pirate", -12680, 389, -9902),
+	Q(3, 1975, "HauntedQuest1", 1, "Reborn Skeleton", -9479, 142, 5566),
+	Q(3, 2000, "HauntedQuest1", 2, "Living Zombie", -9479, 142, 5566),
+	Q(3, 2025, "HauntedQuest2", 1, "Demonic Soul", -9516, 172, 6078),
+	Q(3, 2050, "HauntedQuest2", 2, "Posessed Mummy", -9516, 172, 6078),
+	Q(3, 2075, "NutsIslandQuest", 1, "Peanut Scout", -2104, 38, -10194),
+	Q(3, 2100, "NutsIslandQuest", 2, "Peanut President", -2104, 38, -10194),
+	Q(3, 2125, "IceCreamIslandQuest", 1, "Ice Cream Chef", -820, 65, -10965),
+	Q(3, 2150, "IceCreamIslandQuest", 2, "Ice Cream Commander", -820, 65, -10965),
+	Q(3, 2200, "CakeQuest1", 1, "Cookie Crafter", -2021, 37, -12028),
+	Q(3, 2225, "CakeQuest1", 2, "Cake Guard", -2021, 37, -12028),
+	Q(3, 2250, "CakeQuest2", 1, "Baking Staff", -1927, 37, -12842),
+	Q(3, 2275, "CakeQuest2", 2, "Head Baker", -1927, 37, -12842),
+	Q(3, 2300, "ChocQuest1", 1, "Cocoa Warrior", 233, 29, -12201),
+	Q(3, 2325, "ChocQuest1", 2, "Chocolate Bar Battler", 233, 29, -12201),
+	Q(3, 2350, "ChocQuest2", 1, "Sweet Thief", 150, 30, -12774),
+	Q(3, 2375, "ChocQuest2", 2, "Candy Rebel", 150, 30, -12774),
+	Q(3, 2400, "CandyQuest1", 1, "Candy Pirate", -1150, 20, -14446),
+	Q(3, 2425, "CandyQuest1", 2, "Snow Demon", -1150, 20, -14446),
+	Q(3, 2450, "TikiQuest1", 1, "Isle Outlaw", -16547, 55, -173),
+	Q(3, 2475, "TikiQuest1", 2, "Island Boy", -16547, 55, -173),
+	Q(3, 2500, "TikiQuest2", 1, "Sun-kissed Warrior", -16539, 55, 1051),
+	Q(3, 2525, "TikiQuest2", 2, "Isle Champion", -16539, 55, 1051),
+}
+
+local QUEST_LABELS = {}
+for _, q in ipairs(QUESTS) do
+	QUEST_LABELS[#QUEST_LABELS + 1] = q.label
+end
+
+--// Island teleport database (Sea 1 / Sea 2 / Sea 3)
+
+local ISLANDS = {
+	-- Sea 1
+	{ sea = 1, name = "Windmill", pos = Vector3.new(979, 17, 1429) },
+	{ sea = 1, name = "Marine", pos = Vector3.new(-2566, 7, 2045) },
+	{ sea = 1, name = "Middle Town", pos = Vector3.new(-690, 15, 1582) },
+	{ sea = 1, name = "Jungle", pos = Vector3.new(-1612, 37, 149) },
+	{ sea = 1, name = "Pirate Village", pos = Vector3.new(-1181, 5, 3803) },
+	{ sea = 1, name = "Desert", pos = Vector3.new(944, 21, 4373) },
+	{ sea = 1, name = "Snow Island", pos = Vector3.new(1347, 105, -1319) },
+	{ sea = 1, name = "MarineFord", pos = Vector3.new(-4914, 51, 4281) },
+	{ sea = 1, name = "Colosseum", pos = Vector3.new(-1427, 7, -2792) },
+	{ sea = 1, name = "Sky Island 1", pos = Vector3.new(-4869, 733, -2667) },
+	{ sea = 1, name = "Sky Island 2", pos = Vector3.new(-4607, 873, -1667) },
+	{ sea = 1, name = "Sky Island 3", pos = Vector3.new(-7894, 5547, -380) },
+	{ sea = 1, name = "Prison", pos = Vector3.new(4875, 6, 734) },
+	{ sea = 1, name = "Magma Village", pos = Vector3.new(-5247, 13, 8504) },
+	{ sea = 1, name = "Underwater Island", pos = Vector3.new(61163, 12, 1819) },
+	{ sea = 1, name = "Fountain City", pos = Vector3.new(5127, 60, 4105) },
+	{ sea = 1, name = "Shank Room", pos = Vector3.new(-1442, 30, -28) },
+	{ sea = 1, name = "Mob Island", pos = Vector3.new(-2850, 7, 5355) },
+	-- Sea 2
+	{ sea = 2, name = "The Cafe", pos = Vector3.new(-380, 77, 255) },
+	{ sea = 2, name = "First Spot", pos = Vector3.new(-11, 29, 2771) },
+	{ sea = 2, name = "Dark Area", pos = Vector3.new(3780, 23, -3498) },
+	{ sea = 2, name = "Flamingo Mansion", pos = Vector3.new(-483, 332, 595) },
+	{ sea = 2, name = "Flamingo Room", pos = Vector3.new(2285, 15, 905) },
+	{ sea = 2, name = "Green Zone", pos = Vector3.new(-2448, 73, -3210) },
+	{ sea = 2, name = "Factory", pos = Vector3.new(424, 211, -427) },
+	{ sea = 2, name = "Colosseum", pos = Vector3.new(-1504, 220, 1369) },
+	{ sea = 2, name = "Zombie Island", pos = Vector3.new(-5622, 492, -781) },
+	{ sea = 2, name = "Two Snow Mountain", pos = Vector3.new(753, 408, -5274) },
+	{ sea = 2, name = "Punk Hazard", pos = Vector3.new(-6127, 16, -5040) },
+	{ sea = 2, name = "Cursed Ship", pos = Vector3.new(923, 125, 32886) },
+	{ sea = 2, name = "Ice Castle", pos = Vector3.new(6148, 294, -6741) },
+	{ sea = 2, name = "Forgotten Island", pos = Vector3.new(-3032, 318, -10075) },
+	{ sea = 2, name = "Usopp Island", pos = Vector3.new(4817, 8, 2864) },
+	-- Sea 3
+	{ sea = 3, name = "Mansion", pos = Vector3.new(-12469, 375, -7555) },
+	{ sea = 3, name = "Port Town", pos = Vector3.new(-291, 7, 5344) },
+	{ sea = 3, name = "Great Tree", pos = Vector3.new(2681, 1683, -7191) },
+	{ sea = 3, name = "Castle On The Sea", pos = Vector3.new(-5076, 315, -3150) },
+	{ sea = 3, name = "Hydra Island", pos = Vector3.new(5662, 1013, -335) },
+	{ sea = 3, name = "Floating Turtle", pos = Vector3.new(-13275, 532, -7579) },
+	{ sea = 3, name = "Haunted Castle", pos = Vector3.new(-9515, 164, 5786) },
+	{ sea = 3, name = "Ice Cream Island", pos = Vector3.new(-903, 80, -10989) },
+	{ sea = 3, name = "Peanut Island", pos = Vector3.new(-2063, 50, -10233) },
+	{ sea = 3, name = "Cake Island", pos = Vector3.new(-1885, 19, -11667) },
+	{ sea = 3, name = "Cocoa Island", pos = Vector3.new(88, 74, -12319) },
+	{ sea = 3, name = "Candy Island", pos = Vector3.new(-1014, 149, -14556) },
+	{ sea = 3, name = "Tiki Outpost", pos = Vector3.new(-16542, 56, 1044) },
+	{ sea = 3, name = "Dragon Dojo", pos = Vector3.new(5743, 1207, 936) },
+}
+
+local TELEPORT_COLUMNS = { {}, {} }
+local function addIslandSection(sea, title, col)
+	local controls = {}
+	for i, island in ipairs(ISLANDS) do
+		if island.sea == sea then
+			controls[#controls + 1] = Button("tp.island." .. i, island.name, "tp_" .. i)
+		end
+	end
+	table.insert(TELEPORT_COLUMNS[col], { title = title, controls = controls })
+end
+addIslandSection(1, "Sea 1 Islands", 1)
+addIslandSection(2, "Sea 2 Islands", 1)
+addIslandSection(3, "Sea 3 Islands", 2)
+table.insert(TELEPORT_COLUMNS[2], { title = "Flight Controls", controls = {
+	Button("tp.stop", "Stop Flying", "tp_stop"),
+	Note("Click any island to fly there with smooth flight and Noclip."),
+	Note("Sea 2 and Sea 3 islands work only when you are in that sea."),
+	Note("Fly Speed is configured on the Farm tab."),
+} })
 
 local MENU = {
+	{
+		id = "farm",
+		title = "Farm",
+		group = "Farm",
+		columns = {
+			{
+				{ title = "Farm Controls", controls = {
+					Toggle("farm.ultima", "AUTO FARM ULTIMA", false),
+					Toggle("farm.autoTp", "Auto TP (Quest Mobs)", false),
+					Toggle("farm.autoQuest", "Auto Quest", false),
+					Toggle("farm.autoChest", "Auto Chest", false),
+					Toggle("farm.autoFruit", "Auto Fruit", false),
+					Toggle("farm.killAura", "Kill Aura", false),
+					Toggle("farm.noclip", "Noclip While Farming", true),
+				} },
+				{ title = "Ultima Settings", controls = {
+					Slider("farm.ultimaHeight", "Hover Height", 5, 150, 20, 0),
+					Slider("farm.ultimaRadius", "Pull / Attack Radius", 100, 5000, 600, 0),
+					Slider("farm.ultimaAttackDelay", "Attack Delay (ms)", 30, 1000, 80, 0),
+					Textbox("farm.blissId", "Bliss Sound ID", "135106210449794"),
+					Slider("farm.blissVolume", "Bliss Volume", 0.1, 5, 2, 1),
+					Note("ULTIMA: flies above mobs, pulls them into a ring, fast-attacks over a huge area, auto-quests and loops to the next mobs and quests. Plays the bliss sound for 3 seconds when enabled."),
+				} },
+				{ title = "Kill Aura", controls = {
+					Toggle("farm.auraAutoAttack", "Auto Attack", true),
+					Toggle("farm.auraPull", "Pull Enemies", true),
+					Toggle("farm.auraPlayers", "Hit Players", false),
+					Slider("farm.auraRadius", "Radius", 50, 5000, 600, 0),
+					Slider("farm.auraDelay", "Attack Delay (ms)", 30, 1000, 100, 0),
+					Note("Auto Attack OFF: aura only pulls enemies, you hit manually."),
+				} },
+			},
+			{
+				{ title = "Live Status", controls = {
+					Status("farm.status", "Farm Status", "IDLE"),
+					Status("farm.questInfo", "Runtime Info", "Waiting for character..."),
+					Status("farm.fruitInfo", "Fruit Finder", "Auto Fruit is OFF"),
+				} },
+				{ title = "Quest", controls = {
+					Dropdown("farm.questMode", "Quest Selection", { "Auto (Best for Level)", "Current Quest", "Manual" }, "Auto (Best for Level)"),
+					Dropdown("farm.manualQuest", "Manual Quest", QUEST_LABELS, "Bandit [Lv. 5]"),
+					Slider("farm.tpDelay", "Attack Interval (ms)", 50, 1000, 120, 0),
+				} },
+				{ title = "Movement & Timings", controls = {
+					Slider("farm.flySpeed", "Fly Speed (studs/s)", 50, 1000, 150, 0),
+					Slider("farm.fruitDelay", "Fruit Delay (ms)", 50, 2000, 150, 0),
+					Slider("farm.chestDelay", "Chest Delay (ms)", 50, 2000, 250, 0),
+					Note("Farm movement uses smooth fast flight instead of teleporting."),
+				} },
+				{ title = "Notifications", controls = {
+					Textbox("farm.sirenId", "Siren Sound ID", "1555732147"),
+					Slider("farm.sirenVolume", "Siren Volume", 0.1, 5, 2, 1),
+					Note("Auto Fruit shows red NO FRUITS and plays the siren for 1s when no ground fruits exist."),
+				} },
+				{ title = "Info", controls = {
+					Note("Auto TP flies to the active quest mob and switches to the next one when it dies."),
+					Note("Auto Quest picks the best quest for your level and current sea."),
+					Note("Kill Aura uses multi-target fast attacks and pulls enemies into range."),
+				} },
+			},
+		},
+	},
+	{
+		id = "teleport",
+		title = "Teleport",
+		group = "Travel",
+		columns = TELEPORT_COLUMNS,
+	},
+	{
+		id = "custom",
+		title = "Custom Skins",
+		group = "Custom",
+		columns = {
+			{
+				{ title = "Tung Tung Tung Sahur", controls = {
+					Button("custom.tungMorph", "Tung Morph", "tung_morph"),
+					Button("custom.tungRemove", "Remove Morph", "tung_unmorph"),
+					Textbox("custom.tungSoundId", "Tung Sound ID", "102954171955897"),
+					Slider("custom.tungVolume", "Tung Volume", 0.1, 5, 2, 1),
+					Note("Plays the Tung Tung Tung Sahur sound when you morph."),
+				} },
+			},
+			{
+				{ title = "About", controls = {
+					Note("Tung Morph is a client-side visual morph: it builds a wooden Tung Tung Sahur model around your character."),
+					Note("Other players still see your normal avatar. Click Remove Morph to restore your character."),
+				} },
+			},
+		},
+	},
 	{
 		id = "aimbot",
 		title = "Aimbot",
@@ -1270,7 +1681,7 @@ local MENU = {
 				{ title = "Target Highlight", controls = {
 					Toggle("visuals.aimTargetEnabled", "Recolor Locked Target", true),
 					ColorPicker("visuals.aimTargetColor", "Target Color", 255, 80, 80),
-					Note("Colors ESP, boxes, tracers, head dots and chams of the current aim/silent target."),
+					Note("Preview setting only. No visuals are rendered by this UI build."),
 				} },
 			},
 			{
@@ -1304,7 +1715,7 @@ local MENU = {
 					Slider("visuals.snaplines.transparency", "Transparency", 0, 1, 0.7, 2),
 					Slider("visuals.snaplines.thickness", "Thickness", 1, 5, 1, 0),
 					ColorPicker("visuals.snaplines.color", "Color", 255, 80, 80),
-					Note("Line to the player locked by Aimbot / Silent Aim / Wallbang."),
+					Note("Preview setting only. No snaplines are drawn by this UI build."),
 				} },
 				{ title = "Design", controls = {
 					Toggle("visuals.watermark", "Watermark HUD", true),
@@ -1368,15 +1779,15 @@ local MENU = {
 				} },
 				{ title = "Weapon", controls = {
 					Toggle("rivals.noSpread", "No Spread", false),
-					Note("Removes weapon spread and aim spread."),
+					Note("Preview setting only. No weapon modules are touched."),
 				} },
 				{ title = "Spinbot", controls = {
 					Toggle("rivals.spinbot", "Enabled", false),
 					Slider("rivals.spinSpeed", "Spin Speed (deg/s)", 90, 3600, 720, 0),
 				} },
 				{ title = "Info", controls = {
-					Note("Wallbang: silently teleports, shoots and returns in one frame."),
-					Note("Silent Aim is in Aimbot. Auto Fire works with it too."),
+					Note("UI ONLY: no Wallbang, Silent Aim, Auto Fire or weapon hooks are installed."),
+					Note("All Rivals controls are placeholders and only update the menu state."),
 				} },
 			},
 		},
@@ -1389,2598 +1800,628 @@ local MENU = {
 			{
 				{ title = "Functions", controls = {
 					Button("functions.reset", "Reset Settings", "reset"),
-					Button("functions.restart", "Restart", "restart"),
-					Button("functions.exit", "Exit", "exit"),
+					Button("functions.restart", "Restart UI", "restart"),
+					Button("functions.hide", "Hide Menu", "hide"),
 					Button("functions.copy", "Copy Script Page", "copy"),
-					Note("Changes are applied instantly. Right Shift toggles the menu."),
-					Note("Build: " .. AIRHUB_VERSION),
+					Button("functions.exit", "Exit", "exit"),
+					Note("PageUp toggles the menu. Drag the top bar to move it."),
+					Note("Farm tab is active for Blox Fruits. Other tabs are UI previews only."),
+					Note("Build: " .. VERSION),
 				} },
 			},
 		},
 	},
 }
 
---// Window: top bar
+--// Content background (subtle industrial grid)
 
-local topbar = create("Frame", {
-	Name = "TopBar",
-	BackgroundColor3 = Theme.TopBarBg,
-	BackgroundTransparency = Theme.TopBarTransparency,
+local contentBg = create("Frame", {
+	Name = "ContentBackground",
+	BackgroundColor3 = Theme.Window,
 	BorderSizePixel = 0,
-	Size = UDim2.fromOffset(WIN_W, TOP_H),
+	Position = UDim2.new(0, SIDE_W, 0, TOP_H),
+	Size = UDim2.new(1, -SIDE_W, 1, -TOP_H),
+	ClipsDescendants = true,
+	ZIndex = 1,
 	Parent = root,
 })
-corner(topbar, 15)
+for gx = 0, CONTENT_W, 28 do
+	create("Frame", {
+		BackgroundColor3 = Theme.BorderSoft,
+		BackgroundTransparency = 0.84,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(gx, 0),
+		Size = UDim2.new(0, 1, 1, 0),
+		ZIndex = 1,
+		Parent = contentBg,
+	})
+end
+for gy = 0, CONTENT_H, 28 do
+	create("Frame", {
+		BackgroundColor3 = Theme.BorderSoft,
+		BackgroundTransparency = 0.84,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, gy),
+		Size = UDim2.new(1, 0, 0, 1),
+		ZIndex = 1,
+		Parent = contentBg,
+	})
+end
 
-local topFill = create("Frame", {
-	Name = "TopFill",
-	BackgroundColor3 = Theme.TopBarBg,
-	BackgroundTransparency = Theme.TopBarTransparency,
-	BorderSizePixel = 0,
-	Position = UDim2.fromOffset(0, TOP_H - 16),
-	Size = UDim2.fromOffset(WIN_W, 16),
-	Parent = root,
-})
-
-local logo = create("Frame", {
-	Name = "Logo",
-	Position = UDim2.fromOffset(18, 15),
-	Size = UDim2.fromOffset(40, 40),
-	BackgroundColor3 = Theme.Accent,
-	BorderSizePixel = 0,
-	Parent = root,
-})
-corner(logo, 10)
-create("TextLabel", {
-	Name = "LogoText",
-	Text = "A",
-	Font = Enum.Font.GothamBold,
-	TextSize = 20,
-	TextColor3 = Theme.DarkText,
-	BackgroundTransparency = 1,
-	Size = UDim2.fromScale(1, 1),
-	Parent = logo,
-})
-
-create("TextLabel", {
-	Name = "Title",
-	Text = "AirHub",
-	Font = Enum.Font.GothamBold,
-	TextSize = 20,
-	TextColor3 = Theme.TextActive,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	BackgroundTransparency = 1,
-	Position = UDim2.fromOffset(68, 0),
-	Size = UDim2.fromOffset(240, TOP_H),
-	Parent = root,
-})
-
-local closeX = WIN_W - 16 - 30
-local closeBtn = create("TextButton", {
-	Name = "Close",
-	Text = "✕",
-	Font = Enum.Font.GothamBold,
-	TextSize = 13,
-	TextColor3 = Theme.TextDefault,
-	AutoButtonColor = false,
-	BackgroundColor3 = Theme.ElementBg,
-	BorderSizePixel = 0,
-	Position = UDim2.fromOffset(closeX, 20),
-	Size = UDim2.fromOffset(30, 30),
-	Parent = root,
-})
-corner(closeBtn, 8)
-closeBtn.MouseEnter:Connect(function()
-	closeBtn.BackgroundColor3 = Theme.Accent
-	closeBtn.TextColor3 = Theme.DarkText
-end)
-closeBtn.MouseLeave:Connect(function()
-	closeBtn.BackgroundColor3 = Theme.ElementBg
-	closeBtn.TextColor3 = Theme.TextDefault
-end)
-closeBtn.Activated:Connect(function()
-	setVisible(false)
-end)
-
-local avatarSize = 40
-local avatarX = closeX - 12 - avatarSize
-local avatar = create("Frame", {
-	Name = "Avatar",
-	Position = UDim2.fromOffset(avatarX, 15),
-	Size = UDim2.fromOffset(avatarSize, avatarSize),
-	BackgroundColor3 = Theme.Accent,
-	BorderSizePixel = 0,
-	Parent = root,
-})
-create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = avatar })
-
-local displayName = LocalPlayer.DisplayName
-create("TextLabel", {
-	Name = "Initial",
-	Text = string.upper(string.sub(displayName, 1, 1)),
-	Font = Enum.Font.GothamBold,
-	TextSize = 18,
-	TextColor3 = Theme.DarkText,
-	BackgroundTransparency = 1,
-	Size = UDim2.fromScale(1, 1),
-	Parent = avatar,
-})
-
-local avatarImage = create("ImageLabel", {
-	Name = "Headshot",
-	Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(LocalPlayer.UserId) .. "&w=150&h=150",
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Size = UDim2.fromScale(1, 1),
-	ScaleType = Enum.ScaleType.Crop,
-	Parent = avatar,
-})
-create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = avatarImage })
-
-create("TextLabel", {
-	Name = "DisplayName",
-	Text = displayName,
-	Font = Enum.Font.GothamBold,
-	TextSize = 14,
-	TextColor3 = Theme.TextActive,
-	TextXAlignment = Enum.TextXAlignment.Right,
-	BackgroundTransparency = 1,
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.fromOffset(avatarX - 12, 17),
-	Size = UDim2.fromOffset(220, 18),
-	Parent = root,
-})
-create("TextLabel", {
-	Name = "UserName",
-	Text = "@" .. LocalPlayer.Name,
-	Font = Enum.Font.GothamMedium,
-	TextSize = 12,
-	TextColor3 = Theme.TextDefault,
-	TextXAlignment = Enum.TextXAlignment.Right,
-	BackgroundTransparency = 1,
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.fromOffset(avatarX - 12, 35),
-	Size = UDim2.fromOffset(220, 18),
-	Parent = root,
-})
-
---// Window: sidebar
+--// Pages
 
 local pages = {}
 local tabButtons = {}
-local currentTab = nil
+local activeTab = nil
 
-local function selectTab(id)
-	if currentTab == id then
-		return
-	end
-	closePopup()
-	currentTab = id
-	for pageId, page in pairs(pages) do
-		page.Visible = (pageId == id)
-	end
-	for _, entry in ipairs(tabButtons) do
-		local active = (entry.id == id)
-		local btn = entry.button
-		btn.BackgroundTransparency = active and 0 or 1
-		btn.TextColor3 = active and Theme.DarkText or Theme.TextDefault
-		btn.Font = active and Enum.Font.GothamBold or Enum.Font.GothamMedium
+local function addRivets(card)
+	local positions = {
+		{ 0, 2, 0, 2 },
+		{ 1, -5, 0, 2 },
+		{ 0, 2, 1, -5 },
+		{ 1, -5, 1, -5 },
+	}
+	for _, p in ipairs(positions) do
+		local dot = create("Frame", {
+			BackgroundColor3 = Theme.Border,
+			BorderSizePixel = 0,
+			Position = UDim2.new(p[1], p[2], p[3], p[4]),
+			Size = UDim2.fromOffset(3, 3),
+			ZIndex = 7,
+			Parent = card,
+		})
+		corner(dot, 2)
 	end
 end
+
+local function buildCard(page, x, y, section)
+	local contentH = 5
+	local heights = {}
+	for i, spec in ipairs(section.controls) do
+		local h = controlHeight(spec)
+		heights[i] = h
+		contentH = contentH + h
+	end
+	contentH = contentH + 8
+	local cardH = 30 + contentH
+
+	local card = create("Frame", {
+		Name = "Card",
+		BackgroundColor3 = Theme.Panel,
+		BackgroundTransparency = 0,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(x, y),
+		Size = UDim2.new(0, COL_W, 0, cardH),
+		ZIndex = 1,
+		Parent = page,
+	})
+	corner(card, 8)
+	stroke(card, Theme.BorderSoft, 1)
+	create("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Theme.PanelAlt),
+			ColorSequenceKeypoint.new(0.25, Theme.Panel),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(13, 12, 21)),
+		}),
+		Rotation = 90,
+		Parent = card,
+	})
+
+	local header = create("Frame", {
+		Name = "Header",
+		BackgroundColor3 = Theme.PanelAlt,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 30),
+		ZIndex = 2,
+		Parent = card,
+	})
+	corner(header, 8)
+	create("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(44, 31, 78)),
+			ColorSequenceKeypoint.new(0.55, Color3.fromRGB(28, 22, 46)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(22, 18, 36)),
+		}),
+		Rotation = 0,
+		Parent = header,
+	})
+	local marker = create("Frame", {
+		BackgroundColor3 = Theme.AccentBright,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(11, 8),
+		Size = UDim2.fromOffset(3, 14),
+		ZIndex = 3,
+		Parent = header,
+	})
+	corner(marker, 2)
+	makeLabel(header, string.upper(section.title), UDim2.fromOffset(22, 0), UDim2.new(1, -34, 1, 0), {
+		TextSize = 12,
+		Font = Enum.Font.GothamSemibold,
+		TextColor3 = Theme.TextSoft,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 3,
+	})
+	create("Frame", {
+		BackgroundColor3 = Theme.BorderSoft,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 0, 30),
+		Size = UDim2.new(1, 0, 0, 1),
+		ZIndex = 3,
+		Parent = card,
+	})
+	addRivets(card)
+
+	local cy = 30 + 5
+	for i, spec in ipairs(section.controls) do
+		local builder = builders[spec.type]
+		if builder then
+			builder(card, spec, cy)
+		end
+		cy = cy + heights[i]
+	end
+	return cardH
+end
+
+local function buildPage(tab)
+	local page = create("ScrollingFrame", {
+		Name = "Page_" .. tab.id,
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, SIDE_W, 0, TOP_H),
+		Size = UDim2.new(1, -SIDE_W, 1, -TOP_H),
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = Theme.Accent,
+		ScrollBarImageTransparency = 0.15,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		ElasticBehavior = Enum.ElasticBehavior.Never,
+		ClipsDescendants = true,
+		Visible = false,
+		ZIndex = 2,
+		Parent = root,
+	})
+	local colY = { PAGE_PAD, PAGE_PAD }
+	for colIndex, column in ipairs(tab.columns) do
+		local x = PAGE_PAD + (colIndex - 1) * (COL_W + COL_GAP)
+		for _, section in ipairs(column) do
+			local h = buildCard(page, x, colY[colIndex], section)
+			colY[colIndex] = colY[colIndex] + h + COL_GAP
+		end
+	end
+	local maxY = math.max(colY[1], colY[2] or PAGE_PAD)
+	page.CanvasSize = UDim2.new(0, 0, 0, maxY)
+	pages[tab.id] = page
+end
+
+for _, tab in ipairs(MENU) do
+	buildPage(tab)
+end
+
+--// Header
+
+local header = create("Frame", {
+	Name = "TopBar",
+	BackgroundColor3 = Theme.Panel,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.new(1, 0, 0, TOP_H),
+	ZIndex = 4,
+	Parent = root,
+})
+create("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.HeaderA),
+		ColorSequenceKeypoint.new(0.55, Theme.Panel),
+		ColorSequenceKeypoint.new(1, Theme.HeaderB),
+	}),
+	Rotation = 0,
+	Parent = header,
+})
+local headerLine = create("Frame", {
+	BackgroundColor3 = Theme.AccentDim,
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 0, 1, -2),
+	Size = UDim2.new(1, 0, 0, 2),
+	ZIndex = 5,
+	Parent = header,
+})
+create("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.Accent),
+		ColorSequenceKeypoint.new(0.5, Theme.AccentBright),
+		ColorSequenceKeypoint.new(1, Theme.Accent),
+	}),
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.65),
+		NumberSequenceKeypoint.new(0.5, 0.05),
+		NumberSequenceKeypoint.new(1, 0.65),
+	}),
+	Rotation = 0,
+	Parent = headerLine,
+})
+
+-- Hazard stripe strip at the top edge
+do
+	local strip = create("Frame", {
+		Name = "HazardStrip",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.new(1, 0, 0, 4),
+		ZIndex = 6,
+		Parent = header,
+	})
+	local inner = create("Frame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(1, 520, 0, 32),
+		Rotation = -45,
+		ZIndex = 6,
+		Parent = strip,
+	})
+	for i = 0, 100 do
+		create("Frame", {
+			BackgroundColor3 = (i % 2 == 0) and Theme.Accent or Theme.Black,
+			BackgroundTransparency = (i % 2 == 0) and 0.2 or 0,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(i * 18, 0),
+			Size = UDim2.fromOffset(9, 32),
+			ZIndex = 6,
+			Parent = inner,
+		})
+	end
+end
+
+local logo = create("Frame", {
+	Name = "Logo",
+	BackgroundColor3 = Theme.Accent,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(18, 17),
+	Size = UDim2.fromOffset(38, 38),
+	ZIndex = 4,
+	Parent = header,
+})
+corner(logo, 9)
+stroke(logo, Theme.AccentBright, 1, 0.1)
+create("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.AccentBright),
+		ColorSequenceKeypoint.new(0.5, Theme.Accent),
+		ColorSequenceKeypoint.new(1, Theme.AccentDim),
+	}),
+	Rotation = 45,
+	Parent = logo,
+})
+makeLabel(logo, "S", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), {
+	TextXAlignment = Enum.TextXAlignment.Center,
+	Font = Enum.Font.GothamBlack,
+	TextSize = 20,
+	TextColor3 = Theme.Black,
+	ZIndex = 5,
+})
+makeLabel(header, "SANNY PROJECT", UDim2.fromOffset(68, 10), UDim2.fromOffset(330, 28), {
+	Font = Enum.Font.GothamBlack,
+	TextSize = 22,
+	TextColor3 = Theme.White,
+	ZIndex = 5,
+})
+makeLabel(header, "BLOX FRUITS FARM PANEL  //  OWNER: sahabartosh07-cpu  //  CO-OWNER: jonnypups", UDim2.fromOffset(69, 40), UDim2.fromOffset(560, 14), {
+	TextSize = 10,
+	TextColor3 = Theme.TextDim,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 5,
+})
+
+local status = create("Frame", {
+	Name = "Status",
+	BackgroundColor3 = Theme.PanelAlt,
+	BackgroundTransparency = 0.35,
+	BorderSizePixel = 0,
+	Position = UDim2.new(1, -228, 0, 17),
+	Size = UDim2.fromOffset(164, 38),
+	ZIndex = 4,
+	Parent = header,
+})
+corner(status, 8)
+stroke(status, Theme.BorderSoft, 1)
+local led = create("Frame", {
+	BackgroundColor3 = Theme.AccentBright,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(12, 15),
+	Size = UDim2.fromOffset(8, 8),
+	ZIndex = 5,
+	Parent = status,
+})
+corner(led, 4)
+headerStatusLabel = makeLabel(status, "SYSTEM ONLINE", UDim2.fromOffset(28, 6), UDim2.fromOffset(126, 14), {
+	TextSize = 10,
+	Font = Enum.Font.GothamSemibold,
+	TextColor3 = Theme.TextSoft,
+	ZIndex = 5,
+})
+makeLabel(status, "BUILD " .. VERSION, UDim2.fromOffset(28, 20), UDim2.fromOffset(126, 12), {
+	TextSize = 9,
+	TextColor3 = Theme.TextDim,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 5,
+})
+
+local hideBtn = create("TextButton", {
+	Name = "HideButton",
+	Text = "–",
+	AutoButtonColor = false,
+	BackgroundColor3 = Theme.Element,
+	BorderSizePixel = 0,
+	Position = UDim2.new(1, -50, 0, 20),
+	Size = UDim2.fromOffset(30, 30),
+	Font = Enum.Font.RobotoMono,
+	TextSize = 14,
+	TextColor3 = Theme.TextSoft,
+	ZIndex = 7,
+	Parent = header,
+})
+corner(hideBtn, 8)
+local hideStroke = stroke(hideBtn, Theme.Border, 1)
+hideBtn.MouseEnter:Connect(function()
+	hideBtn.BackgroundColor3 = Theme.AccentDark
+	hideStroke.Color = Theme.Accent
+	hideBtn.TextColor3 = Theme.AccentBright
+end)
+hideBtn.MouseLeave:Connect(function()
+	hideBtn.BackgroundColor3 = Theme.Element
+	hideStroke.Color = Theme.Border
+	hideBtn.TextColor3 = Theme.TextSoft
+end)
+hideBtn.Activated:Connect(function()
+	setVisible(false)
+end)
+
+--// Sidebar
 
 local sidebar = create("Frame", {
 	Name = "Sidebar",
-	BackgroundTransparency = 1,
+	BackgroundColor3 = Theme.Black,
 	BorderSizePixel = 0,
-	Position = UDim2.fromOffset(0, TOP_H),
-	Size = UDim2.fromOffset(SIDE_W, CONTENT_H),
+	Position = UDim2.new(0, 0, 0, TOP_H),
+	Size = UDim2.new(0, SIDE_W, 1, -TOP_H),
+	ZIndex = 4,
 	Parent = root,
 })
+create("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(14, 12, 24)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(6, 5, 10)),
+	}),
+	Rotation = 90,
+	Parent = sidebar,
+})
+create("Frame", {
+	BackgroundColor3 = Theme.BorderSoft,
+	BorderSizePixel = 0,
+	Position = UDim2.new(1, -1, 0, 0),
+	Size = UDim2.new(0, 1, 1, 0),
+	ZIndex = 5,
+	Parent = sidebar,
+})
+makeLabel(sidebar, "// NAVIGATION", UDim2.fromOffset(18, 16), UDim2.fromOffset(160, 14), {
+	TextSize = 9,
+	TextColor3 = Theme.TextMuted,
+	ZIndex = 5,
+})
 
-local cursorY = 14
+local tabY = 36
 local lastGroup = nil
-
-for _, tabSpec in ipairs(MENU) do
-	if tabSpec.group ~= lastGroup then
-		if lastGroup ~= nil then
-			cursorY += 8
-		end
-		create("TextLabel", {
-			Name = "Group_" .. tabSpec.group,
-			Text = tabSpec.group,
-			Font = Enum.Font.GothamBold,
-			TextSize = 14,
-			TextColor3 = Theme.TextActive,
-			TextXAlignment = Enum.TextXAlignment.Left,
-			BackgroundTransparency = 1,
-			Position = UDim2.fromOffset(22, cursorY),
-			Size = UDim2.fromOffset(SIDE_W - 34, 22),
-			Parent = sidebar,
+for index, tab in ipairs(MENU) do
+	if tab.group ~= lastGroup then
+		makeLabel(sidebar, string.upper(tab.group), UDim2.fromOffset(18, tabY + 5), UDim2.fromOffset(160, 12), {
+			TextSize = 9,
+			TextColor3 = Theme.TextMuted,
+			ZIndex = 5,
 		})
-		cursorY += 28
-		lastGroup = tabSpec.group
+		tabY = tabY + 18
+		lastGroup = tab.group
 	end
 
 	local btn = create("TextButton", {
-		Name = "Tab_" .. tabSpec.id,
-		Text = tabSpec.title,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 14,
-		TextColor3 = Theme.TextDefault,
-		TextXAlignment = Enum.TextXAlignment.Left,
+		Name = "Tab_" .. tab.id,
+		Text = "",
 		AutoButtonColor = false,
-		BackgroundColor3 = Theme.Accent,
+		BackgroundColor3 = Theme.Panel,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(12, cursorY),
-		Size = UDim2.fromOffset(SIDE_W - 24, 34),
+		Position = UDim2.fromOffset(10, tabY),
+		Size = UDim2.new(0, SIDE_W - 20, 0, 34),
+		ZIndex = 5,
 		Parent = sidebar,
 	})
 	corner(btn, 8)
-	create("UIPadding", { PaddingLeft = UDim.new(0, 12), Parent = btn })
+	local btnStroke = stroke(btn, Theme.Accent, 1, 1)
+	local ind = create("Frame", {
+		BackgroundColor3 = Theme.AccentBright,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 7),
+		Size = UDim2.fromOffset(3, 20),
+		Visible = false,
+		ZIndex = 7,
+		Parent = btn,
+	})
+	corner(ind, 2)
+	local num = makeLabel(btn, string.format("%02d", index), UDim2.fromOffset(12, 0), UDim2.fromOffset(24, 34), {
+		TextSize = 10,
+		Font = Enum.Font.RobotoMono,
+		TextColor3 = Theme.TextMuted,
+		ZIndex = 6,
+	})
+	local lbl = makeLabel(btn, tab.title, UDim2.fromOffset(42, 0), UDim2.new(1, -50, 1, 0), {
+		TextSize = 13,
+		Font = Enum.Font.GothamSemibold,
+		TextColor3 = Theme.TextSoft,
+		ZIndex = 6,
+	})
+	tabButtons[tab.id] = { button = btn, indicator = ind, number = num, label = lbl, stroke = btnStroke }
 
-	cursorY += 40
-	table.insert(tabButtons, { id = tabSpec.id, button = btn })
-
-	btn.Activated:Connect(function()
-		selectTab(tabSpec.id)
-	end)
 	btn.MouseEnter:Connect(function()
-		if currentTab ~= tabSpec.id then
-			btn.BackgroundTransparency = 0.93
-			btn.TextColor3 = Theme.TextActive
+		if activeTab ~= tab.id then
+			btn.BackgroundColor3 = Theme.PanelAlt
+			btn.BackgroundTransparency = 0.25
+			btnStroke.Transparency = 0.35
 		end
 	end)
 	btn.MouseLeave:Connect(function()
-		if currentTab ~= tabSpec.id then
+		if activeTab ~= tab.id then
+			btn.BackgroundColor3 = Theme.Panel
 			btn.BackgroundTransparency = 1
-			btn.TextColor3 = Theme.TextDefault
+			btnStroke.Transparency = 1
 		end
 	end)
+	btn.Activated:Connect(function()
+		selectTab(tab.id)
+	end)
+
+	tabY = tabY + 36
 end
 
-create("TextLabel", {
-	Name = "Hint",
-	Text = "Right Shift - toggle menu",
-	Font = Enum.Font.GothamMedium,
-	TextSize = 11,
-	TextColor3 = Theme.TextDim,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	BackgroundTransparency = 1,
-	Position = UDim2.fromOffset(22, CONTENT_H - 32),
-	Size = UDim2.fromOffset(SIDE_W - 30, 18),
+-- Sidebar footer
+create("Frame", {
+	BackgroundColor3 = Theme.BorderSoft,
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 16, 1, -100),
+	Size = UDim2.new(1, -32, 0, 1),
+	ZIndex = 5,
 	Parent = sidebar,
 })
+makeLabel(sidebar, "SANNY PROJECT", UDim2.new(0, 18, 1, -90), UDim2.new(1, -36, 0, 14), {
+	TextSize = 11,
+	Font = Enum.Font.GothamBold,
+	TextColor3 = Theme.Text,
+	ZIndex = 5,
+})
+makeLabel(sidebar, "CO-OWNER: jonnypups", UDim2.new(0, 18, 1, -76), UDim2.new(1, -36, 0, 14), {
+	TextSize = 9,
+	TextColor3 = Theme.TextDim,
+	ZIndex = 5,
+})
+makeLabel(sidebar, "BUILD " .. VERSION, UDim2.new(0, 18, 1, -62), UDim2.new(1, -36, 0, 14), {
+	TextSize = 9,
+	TextColor3 = Theme.TextMuted,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 5,
+})
 
---// Window: pages
-
-for _, tabSpec in ipairs(MENU) do
-	local page = create("Frame", {
-		Name = "Page_" .. tabSpec.id,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Position = UDim2.fromOffset(SIDE_W, TOP_H),
-		Size = UDim2.fromOffset(CONTENT_W, CONTENT_H),
-		Visible = false,
-		Parent = root,
-	})
-
-	for colIndex, column in ipairs(tabSpec.columns) do
-		local scroll = create("ScrollingFrame", {
-			Name = "Column" .. tostring(colIndex),
-			BackgroundTransparency = 1,
-			BorderSizePixel = 0,
-			Position = UDim2.fromOffset(PAGE_PAD + (colIndex - 1) * (COL_W + COL_GAP), PAGE_PAD),
-			Size = UDim2.fromOffset(COL_W, CONTENT_H - PAGE_PAD * 2),
-			CanvasSize = UDim2.new(0, 0, 0, 0),
-			AutomaticCanvasSize = Enum.AutomaticSize.Y,
-			ScrollingDirection = Enum.ScrollingDirection.Y,
-			ScrollingEnabled = true,
-			ClipsDescendants = true,
-			Active = true,
-			ScrollBarThickness = 3,
-			ScrollBarImageColor3 = Theme.Accent,
-			ScrollBarImageTransparency = 0.4,
-			Parent = page,
-		})
-		create("UIListLayout", {
-			FillDirection = Enum.FillDirection.Vertical,
-			SortOrder = Enum.SortOrder.LayoutOrder,
-			Padding = UDim.new(0, 12),
-			HorizontalAlignment = Enum.HorizontalAlignment.Left,
-			Parent = scroll,
-		})
-
-		for sectionIndex, section in ipairs(column) do
-			local card = create("Frame", {
-				Name = "Section_" .. section.title,
-				BackgroundColor3 = Theme.ChildBg,
-				BackgroundTransparency = Theme.ChildTransparency,
-				BorderSizePixel = 0,
-				Size = UDim2.new(1, -10, 0, 0),
-				AutomaticSize = Enum.AutomaticSize.Y,
-				LayoutOrder = sectionIndex,
-				Parent = scroll,
-			})
-			corner(card, 10)
-			create("UIPadding", {
-				PaddingTop = UDim.new(0, 12),
-				PaddingBottom = UDim.new(0, 12),
-				PaddingLeft = UDim.new(0, 14),
-				PaddingRight = UDim.new(0, 14),
-				Parent = card,
-			})
-			create("UIListLayout", {
-				FillDirection = Enum.FillDirection.Vertical,
-				SortOrder = Enum.SortOrder.LayoutOrder,
-				Padding = UDim.new(0, 8),
-				Parent = card,
-			})
-			create("TextLabel", {
-				Name = "Title",
-				Text = string.upper(section.title),
-				Font = Enum.Font.GothamBold,
-				TextSize = 11,
-				TextColor3 = Theme.TextDefault,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				BackgroundTransparency = 1,
-				Size = UDim2.new(1, 0, 0, 14),
-				LayoutOrder = 1,
-				Parent = card,
-			})
-
-			local order = 2
-			for _, ctrl in ipairs(section.controls) do
-				if ctrl.id ~= nil and ctrl.default ~= nil then
-					Defaults[ctrl.id] = ctrl.default
-				end
-				local builder = BUILDERS[ctrl.type]
-				if builder then
-					builder(card, ctrl, order)
-				end
-				order += 1
-			end
-		end
+local barcode = create("Frame", {
+	Name = "Barcode",
+	BackgroundTransparency = 1,
+	Position = UDim2.new(0, 16, 1, -40),
+	Size = UDim2.new(1, -32, 0, 20),
+	ZIndex = 5,
+	Parent = sidebar,
+})
+local barcodeX = 0
+local barcodeW = SIDE_W - 32
+for i = 1, 28 do
+	local w = (i % 4 == 0) and 3 or ((i % 2 == 0) and 2 or 1)
+	if barcodeX + w > barcodeW then
+		break
 	end
+	local tall = (i % 5 ~= 0)
+	create("Frame", {
+		BackgroundColor3 = (i % 3 == 0) and Theme.AccentDim or Theme.TextMuted,
+		BackgroundTransparency = 0.25,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(barcodeX, tall and 0 or 3),
+		Size = UDim2.fromOffset(w, tall and 20 or 17),
+		ZIndex = 6,
+		Parent = barcode,
+	})
+	barcodeX = barcodeX + w + 2
+end
 
-	pages[tabSpec.id] = page
+--// Tab switching
+
+selectTab = function(id)
+	if activeTab == id then
+		return
+	end
+	activeTab = id
+	for tid, page in pairs(pages) do
+		page.Visible = (tid == id)
+	end
+	for tid, tb in pairs(tabButtons) do
+		local active = (tid == id)
+		tb.button.BackgroundColor3 = active and Theme.AccentDark or Theme.Panel
+		tb.button.BackgroundTransparency = active and 0.05 or 1
+		tb.stroke.Transparency = active and 0.15 or 1
+		tb.indicator.Visible = active
+		tb.number.TextColor3 = active and Theme.AccentBright or Theme.TextMuted
+		tb.label.TextColor3 = active and Theme.Text or Theme.TextSoft
+	end
+	closePopup()
+end
+
+--// Load saved UI settings (after all controls are built)
+
+do
+	local ok, result = pcall(loadConfig)
+	if not (ok and result == true) then
+		-- No saved config: controls already hold their defaults.
+	end
 end
 
 selectTab(MENU[1].id)
 
--- Auto-load previously saved settings (if the config file exists)
-local configLoaded = loadConfig()
+--// Mouse cursor (visible/unlocked only while the menu is open)
 
---// Visual layer (ScreenGui based - works in Studio and in executors)
+local savedMouseIcon = nil
+local savedMouseBehavior = nil
 
-local visualGui = create("ScreenGui", {
-	Name = "AirHubVisuals",
-	IgnoreGuiInset = true,
-	ResetOnSpawn = false,
-	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-	DisplayOrder = 99,
-	Parent = PlayerGui,
-})
-
-local layer = create("Frame", {
-	Name = "Layer",
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Size = UDim2.fromScale(1, 1),
-	Position = UDim2.fromOffset(0, 0),
-	Parent = visualGui,
-})
-
-local WHITE = Color3.fromRGB(255, 255, 255)
-local BLACK = Color3.fromRGB(0, 0, 0)
-
-local function newLine(parent, name)
-	return create("Frame", {
-		Name = name or "Line",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		BackgroundColor3 = WHITE,
-		BorderSizePixel = 0,
-		Visible = false,
-		ZIndex = 2,
-		Parent = parent,
-	})
-end
-
-local function setLine(f, from, to, color, transparency, thickness)
-	local dx, dy = to.X - from.X, to.Y - from.Y
-	local length = math.sqrt(dx * dx + dy * dy)
-	if length < 0.5 then
-		f.Visible = false
-		return
-	end
-	f.Position = UDim2.fromOffset((from.X + to.X) * 0.5, (from.Y + to.Y) * 0.5)
-	f.Size = UDim2.fromOffset(length, thickness)
-	f.Rotation = math.deg(math.atan2(dy, dx))
-	f.BackgroundColor3 = color
-	f.BackgroundTransparency = transparency
-	f.Visible = true
-end
-
-local function newBox(parent, name)
-	local f = create("Frame", {
-		Name = name or "Box",
-		BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Visible = false,
-		ZIndex = 2,
-		Parent = parent,
-	})
-	local stroke = create("UIStroke", { Color = WHITE, Thickness = 1, Transparency = 0, Parent = f })
-	return f, stroke
-end
-
-local function setBox(f, stroke, pos, size, color, transparency, thickness, filled)
-	f.Position = UDim2.fromOffset(pos.X, pos.Y)
-	f.Size = UDim2.fromOffset(size.X, size.Y)
-	f.BackgroundColor3 = color
-	if filled then
-		f.BackgroundTransparency = transparency
-		stroke.Transparency = 1
-	else
-		f.BackgroundTransparency = 1
-		stroke.Color = color
-		stroke.Thickness = thickness
-		stroke.Transparency = transparency
-	end
-	f.Visible = true
-end
-
-local function newCircle(parent, name)
-	local f = create("Frame", {
-		Name = name or "Circle",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Visible = false,
-		ZIndex = 2,
-		Parent = parent,
-	})
-	create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = f })
-	local stroke = create("UIStroke", { Color = WHITE, Thickness = 1, Transparency = 0, Parent = f })
-	return f, stroke
-end
-
-local function setCircle(f, stroke, center, radius, color, transparency, thickness, filled)
-	if radius <= 0 then
-		f.Visible = false
-		return
-	end
-	f.Position = UDim2.fromOffset(center.X, center.Y)
-	f.Size = UDim2.fromOffset(radius * 2, radius * 2)
-	f.BackgroundColor3 = color
-	f.BackgroundTransparency = filled and transparency or 1
-	stroke.Color = color
-	stroke.Thickness = thickness
-	stroke.Transparency = filled and 1 or transparency
-	f.Visible = true
-end
-
-local function newText(parent, name)
-	return create("TextLabel", {
-		Name = name or "Text",
-		BackgroundTransparency = 1,
-		Font = Enum.Font.GothamMedium,
-		TextSize = 14,
-		TextColor3 = WHITE,
-		TextStrokeColor3 = BLACK,
-		TextStrokeTransparency = 1,
-		TextXAlignment = Enum.TextXAlignment.Center,
-		TextYAlignment = Enum.TextYAlignment.Bottom,
-		AnchorPoint = Vector2.new(0.5, 1),
-		Size = UDim2.fromOffset(420, 0),
-		AutomaticSize = Enum.AutomaticSize.Y,
-		Visible = false,
-		ZIndex = 3,
-		Parent = parent,
-	})
-end
-
-local function setTextLabel(lbl, pos, text, color, transparency, size, outline, outlineColor, font)
-	lbl.Text = text
-	lbl.TextColor3 = color
-	lbl.TextTransparency = transparency
-	lbl.TextSize = size
-	lbl.Font = font
-	lbl.Position = UDim2.fromOffset(pos.X, pos.Y)
-	lbl.TextStrokeColor3 = outlineColor
-	lbl.TextStrokeTransparency = outline and 0.25 or 1
-	lbl.Visible = true
-end
-
---// Visual colors (target highlight + rainbow mode, Fallen-ext style)
-
-local function hsvColor(h, s, v)
-	h = h % 1
-	local i = math.floor(h * 6)
-	local f = h * 6 - i
-	local p, q, t = v * (1 - s), v * (1 - f * s), v * (1 - (1 - f) * s)
-	local r, g, b
-	local m = i % 6
-	if m == 0 then
-		r, g, b = v, t, p
-	elseif m == 1 then
-		r, g, b = q, v, p
-	elseif m == 2 then
-		r, g, b = p, v, t
-	elseif m == 3 then
-		r, g, b = p, q, v
-	elseif m == 4 then
-		r, g, b = t, p, v
-	else
-		r, g, b = v, p, q
-	end
-	return Color3.fromRGB(math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
-end
-
-local function rainbowColor()
-	local speed = tonumber(State["visuals.rainbowSpeed"]) or 90
-	return hsvColor((os.clock() * speed / 360) % 1, 0.72, 1)
-end
-
-local function resolveVisualColor(baseColor, isTarget)
-	local color = baseColor
-	if isTarget and State["visuals.aimTargetEnabled"] then
-		color = State["visuals.aimTargetColor"] or color
-	end
-	if State["visuals.rainbow"] then
-		color = rainbowColor()
-	end
-	return color
-end
-
-local fovCircle, fovStroke = newCircle(layer, "FOVCircle")
-fovCircle.ZIndex = 4
-
-local snapLine = newLine(layer, "TargetSnapline")
-snapLine.ZIndex = 3
-
--- Watermark HUD (small pill in the top-left corner)
-local watermark = create("Frame", {
-	Name = "Watermark",
-	Position = UDim2.fromOffset(14, 14),
-	Size = UDim2.fromOffset(390, 28),
-	BackgroundColor3 = Theme.WindowBg,
-	BackgroundTransparency = 0.18,
-	BorderSizePixel = 0,
-	Visible = false,
-	ZIndex = 20,
-	Parent = layer,
-})
-corner(watermark, 8)
-local watermarkAccent = create("Frame", {
-	Name = "Accent",
-	Position = UDim2.fromOffset(6, 6),
-	Size = UDim2.fromOffset(4, 16),
-	BackgroundColor3 = Theme.Accent,
-	BorderSizePixel = 0,
-	Parent = watermark,
-})
-corner(watermarkAccent, 2)
-local watermarkLabel = create("TextLabel", {
-	Name = "Label",
-	Text = "",
-	Font = Enum.Font.GothamBold,
-	TextSize = 12,
-	TextColor3 = Theme.TextActive,
-	TextXAlignment = Enum.TextXAlignment.Left,
-	TextYAlignment = Enum.TextYAlignment.Center,
-	BackgroundTransparency = 1,
-	Position = UDim2.fromOffset(16, 0),
-	Size = UDim2.new(1, -22, 1, 0),
-	Parent = watermark,
-})
-
-local crossLines = {
-	newLine(layer, "CrossLeft"),
-	newLine(layer, "CrossRight"),
-	newLine(layer, "CrossTop"),
-	newLine(layer, "CrossBottom"),
-}
-for _, line in ipairs(crossLines) do
-	line.ZIndex = 4
-end
-
-local crossDot, crossDotStroke = newCircle(layer, "CrossDot")
-crossDot.ZIndex = 4
-
---// Per-player visuals
-
-local MAIN_CHAM_PARTS = {
-	Head = true, Torso = true, ["Left Arm"] = true, ["Right Arm"] = true, ["Left Leg"] = true, ["Right Leg"] = true,
-	UpperTorso = true, LowerTorso = true,
-	LeftUpperArm = true, LeftLowerArm = true, LeftHand = true,
-	RightUpperArm = true, RightLowerArm = true, RightHand = true,
-	LeftUpperLeg = true, LeftLowerLeg = true, LeftFoot = true,
-	RightUpperLeg = true, RightLowerLeg = true, RightFoot = true,
-}
-
-local playerVisuals = {}
-
-local function newChamFrame()
-	local f = create("Frame", {
-		Name = "Cham",
-		BackgroundColor3 = WHITE,
-		BackgroundTransparency = 1,
-		BorderSizePixel = 0,
-		Visible = false,
-		ZIndex = 1,
-		Parent = layer,
-	})
-	local s = create("UIStroke", { Color = WHITE, Thickness = 1, Transparency = 0, Parent = f })
-	return { f = f, s = s }
-end
-
-local function getVisuals(player)
-	local v = playerVisuals[player]
-	if not v then
-		local box, boxStroke = newBox(layer, "Box")
-		local headDot, headDotStroke = newCircle(layer, "HeadDot")
-		local hbOutline, hbStroke = newBox(layer, "HealthBarOutline")
-		local hbFill = create("Frame", {
-			Name = "HealthBarFill",
-			BackgroundColor3 = WHITE,
-			BorderSizePixel = 0,
-			Visible = false,
-			ZIndex = 2,
-			Parent = layer,
-		})
-		v = {
-			esp = newText(layer, "ESP"),
-			box = box,
-			boxStroke = boxStroke,
-			boxLines = {
-				newLine(layer, "BoxLine1"),
-				newLine(layer, "BoxLine2"),
-				newLine(layer, "BoxLine3"),
-				newLine(layer, "BoxLine4"),
-			},
-			tracer = newLine(layer, "Tracer"),
-			headDot = headDot,
-			headDotStroke = headDotStroke,
-			hbOutline = hbOutline,
-			hbStroke = hbStroke,
-			hbFill = hbFill,
-			chams = {},
-		}
-		playerVisuals[player] = v
-	end
-	return v
-end
-
-local function hidePlayerVisuals(v)
-	v.esp.Visible = false
-	v.box.Visible = false
-	for _, l in ipairs(v.boxLines) do
-		l.Visible = false
-	end
-	v.tracer.Visible = false
-	v.headDot.Visible = false
-	v.hbOutline.Visible = false
-	v.hbFill.Visible = false
-	for _, c in ipairs(v.chams) do
-		c.f.Visible = false
+local function saveMouseState()
+	if savedMouseIcon == nil then
+		savedMouseIcon = UserInputService.MouseIconEnabled
+		savedMouseBehavior = UserInputService.MouseBehavior
 	end
 end
 
-local function destroyVisualsFor(player)
-	local v = playerVisuals[player]
-	if not v then
-		return
+local function forceCursorVisible()
+	if not UserInputService.MouseIconEnabled then
+		UserInputService.MouseIconEnabled = true
 	end
-	playerVisuals[player] = nil
-	v.esp:Destroy()
-	v.box:Destroy()
-	for _, l in ipairs(v.boxLines) do
-		l:Destroy()
-	end
-	v.tracer:Destroy()
-	v.headDot:Destroy()
-	v.hbOutline:Destroy()
-	v.hbFill:Destroy()
-	for _, c in ipairs(v.chams) do
-		c.f:Destroy()
+	if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
 	end
 end
 
-local function resetVisuals()
-	local list = {}
-	for player in pairs(playerVisuals) do
-		list[#list + 1] = player
-	end
-	for _, player in ipairs(list) do
-		destroyVisualsFor(player)
-	end
-	fovCircle.Visible = false
-	snapLine.Visible = false
-	watermark.Visible = false
-	for _, l in ipairs(crossLines) do
-		l.Visible = false
-	end
-	crossDot.Visible = false
-end
-
-connect(Players.PlayerRemoving, function(player)
-	destroyVisualsFor(player)
-end)
-
---// Aimbot
-
-local aimLocked = nil
-local aimLockDistance = 0
-local aimOriginalSensitivity = UserInputService.MouseDeltaSensitivity
-local aimTween = nil
-local aimSmoothedDir = nil
-local aimLastTime = 0
-
-function cancelLock()
-	aimLocked = nil
-	aimSmoothedDir = nil
-	if aimTween then
-		pcall(function()
-			aimTween:Cancel()
-		end)
-		aimTween = nil
-	end
-	if aimOriginalSensitivity ~= nil then
-		UserInputService.MouseDeltaSensitivity = aimOriginalSensitivity
+local function restoreMouseState()
+	if savedMouseIcon ~= nil then
+		UserInputService.MouseIconEnabled = savedMouseIcon
+		UserInputService.MouseBehavior = savedMouseBehavior
+		savedMouseIcon = nil
+		savedMouseBehavior = nil
 	end
 end
 
-local function aimbotActive()
-	return State["aimbot.enabled"] == true and (State["aimbot.toggle"] == true or aimRunning)
-end
-
-local function getHotkeyTarget()
-	local key = State["aimbot.hotkey"]
-	if type(key) ~= "string" or key == "" then
-		return nil, nil
-	end
-	if #key == 1 then
-		local ok, item = pcall(function()
-			return Enum.KeyCode[string.upper(key)]
-		end)
-		if ok and item then
-			return "KeyCode", item
-		end
-		return nil, nil
-	end
-	local ok1, uit = pcall(function()
-		return Enum.UserInputType[key]
-	end)
-	if ok1 and uit then
-		return "UserInputType", uit
-	end
-	local ok2, kc = pcall(function()
-		return Enum.KeyCode[key]
-	end)
-	if ok2 and kc then
-		return "KeyCode", kc
-	end
-	return nil, nil
-end
-
-local function hotkeyMatches(input)
-	local kind, item = getHotkeyTarget()
-	if not kind then
-		return false
-	end
-	if kind == "KeyCode" then
-		return input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode == item
-	end
-	return input.UserInputType == item
-end
-
-local function aimWallBlocked(cam, part, char)
-	local callOk, obscuring = pcall(function()
-		return cam:GetPartsObscuringTarget({ part.Position }, char:GetDescendants())
-	end)
-	return callOk and obscuring ~= nil and #obscuring > 0
-end
-
-local function checkAimTarget(p, cam, lockPart, wallCheckOn)
-	if not p or p == LocalPlayer or not p.Character then
-		return false, nil, nil
-	end
-	local char = p.Character
-	local part = char:FindFirstChild(lockPart)
-	local hum = char:FindFirstChildOfClass("Humanoid")
-	if not part or not hum then
-		return false, nil, nil
-	end
-	if State["aimbot.teamCheck"] and isTeammate(p) then
-		return false, nil, nil
-	end
-	if State["aimbot.aliveCheck"] and hum.Health <= 0 then
-		return false, nil, nil
-	end
-	if wallCheckOn and aimWallBlocked(cam, part, char) then
-		return false, nil, nil
-	end
-	return true, char, part
-end
-
-local function updateAim(cam, mouse, vp)
-	-- Toggle ON  -> auto aim (always active while Enabled)
-	-- Toggle OFF -> aim only while the Hotkey is held
-	if not aimbotActive() then
-		if aimLocked then
-			cancelLock()
-		end
-		return
-	end
-
-	local lockPart = State["aimbot.lockPart"] or "Head"
-	local required = State["aimbot.fovEnabled"] and State["aimbot.fovAmount"] or 2000
-	local ignoreWalls = State["rivals.wallbang"] == true
-	local wallCheckOn = State["aimbot.wallCheck"] == true and not ignoreWalls
-
-	if not aimLocked then
-		aimLockDistance = required
-		for _, p in ipairs(Players:GetPlayers()) do
-			local ok, char, part = checkAimTarget(p, cam, lockPart, wallCheckOn)
-			if ok then
-				local screen, onScreen = cam:WorldToViewportPoint(part.Position)
-				if onScreen and screen.Z > 0 then
-					local dist = (mouse - Vector2.new(screen.X, screen.Y)).Magnitude
-					if dist <= aimLockDistance then
-						aimLockDistance = dist
-						aimLocked = p
-						aimSmoothedDir = nil
-					end
-				end
-			end
+setVisible = function(v)
+	visible = v and true or false
+	root.Visible = visible
+	if visible then
+		saveMouseState()
+		if forceCursor then
+			forceCursorVisible()
 		end
 	else
-		local ok, char, part = checkAimTarget(aimLocked, cam, lockPart, wallCheckOn)
-		if ok then
-			local screen = cam:WorldToViewportPoint(part.Position)
-			-- Keep the lock while the target is in front of the camera and not
-			-- far off-screen. Do not drop it just because the target touches
-			-- the viewport edge while the camera is still turning toward it.
-			if screen.Z <= 0 or screen.X < -160 or screen.X > vp.X + 160 or screen.Y < -160 or screen.Y > vp.Y + 160 then
-				cancelLock()
-			end
-		else
-			cancelLock()
-		end
-	end
-
-	if not (aimLocked and aimLocked.Character) then
-		return
-	end
-	local char = aimLocked.Character
-	local part = char:FindFirstChild(lockPart)
-	if not part then
-		cancelLock()
-		return
-	end
-
-	-- Silent aim: never move the camera. The Rivals hooks redirect the shot
-	-- to the locked target instead (see the Rivals section below).
-	if State["aimbot.silent"] == true then
-		return
-	end
-
-	-- Prediction (lead): aim at where the target will be after the
-	-- projectile travel time + ping compensation.
-	local aimPos = part.Position
-	if State["aimbot.prediction"] then
-		local root = char:FindFirstChild("HumanoidRootPart")
-		local velocity = root and root.AssemblyLinearVelocity or Vector3.zero
-		if velocity.Magnitude > 0.5 then
-			local dist = (part.Position - cam.CFrame.Position).Magnitude
-			local speed = math.max(State["aimbot.predictionSpeed"] or 800, 1)
-			local ping = State["aimbot.predictionPing"] or 0
-			local lead = dist / speed + ping
-			aimPos = part.Position + velocity * lead
-		end
-	end
-
-	local camPos = cam.CFrame.Position
-	local goalDir = aimPos - camPos
-	if goalDir.Magnitude < 0.01 then
-		return
-	end
-	goalDir = goalDir.Unit
-
-	local now = os.clock()
-	local dt = math.clamp(now - (aimLastTime > 0 and aimLastTime or now), 0, 0.1)
-	aimLastTime = now
-
-	if State["aimbot.thirdPerson"] and mousemoverel then
-		local screen = cam:WorldToViewportPoint(aimPos)
-		local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-		local k = math.clamp(tonumber(State["aimbot.thirdPersonSensitivity"]) or 1, 0.1, 5)
-		mousemoverel((screen.X - center.X) * k, (screen.Y - center.Y) * k)
-		return
-	end
-
-	local sens = tonumber(State["aimbot.sensitivity"]) or 0
-	local dir
-	if sens <= 0 then
-		dir = goalDir
-	else
-		local startDir = aimSmoothedDir
-		if not startDir then
-			local look = cam.CFrame.LookVector
-			-- Always start from the player's current view direction so the
-			-- camera takes the short way to the target and never flips around.
-			if look:Dot(goalDir) < 0.999 then
-				startDir = look
-			else
-				startDir = goalDir
-			end
-		end
-		local alpha = 1 - math.exp(-dt / sens)
-		dir = startDir:Lerp(goalDir, math.clamp(alpha, 0, 1))
-		if dir.Magnitude < 0.001 then
-			dir = goalDir
-		else
-			dir = dir.Unit
-		end
-	end
-	aimSmoothedDir = dir
-	-- Set the camera directly every frame (no tween). Tweening a CFrame that
-	-- the default camera module rewrites each frame caused the camera to
-	-- jitter and sometimes swing the wrong way.
-	cam.CFrame = CFrame.lookAt(camPos, camPos + dir)
-	UserInputService.MouseDeltaSensitivity = 0
-end
-
-local function updateFovCircle(mouse)
-	if State["aimbot.enabled"] and State["aimbot.fovEnabled"] and State["aimbot.fovVisible"] then
-		local color = aimLocked and State["aimbot.fovLockedColor"] or State["aimbot.fovColor"]
-		setCircle(fovCircle, fovStroke, mouse, State["aimbot.fovAmount"], color, State["aimbot.fovTransparency"], State["aimbot.fovThickness"], State["aimbot.fovFilled"])
-	else
-		fovCircle.Visible = false
+		closePopup()
+		activeSlider = nil
+		restoreMouseState()
 	end
 end
 
---// Rivals: Wallbang (silent teleport) + Silent Aim + No Spread + Spinbot
---
--- Nothing here installs global metamethod hooks (__namecall) or uses
--- hookfunction. The only game function that gets wrapped is the Gun module's
--- StartShooting (a plain table field assignment, restored on destroy/unload).
--- Wallbang teleports the local character next to the target only for the
--- duration of one shot and restores it immediately in the same call.
-
-local wallbangTarget = nil -- { player, character, part }
-local wallbangLastFire = -math.huge
-local wallbangMouseDown = false
-
--- Rivals modules (resolved lazily while a Rivals feature is enabled)
-local rivals = {
-	util = nil,
-	cons = nil,
-	elib = nil,
-	fctrl = nil,
-	useRem = nil,
-	gun = nil,
-	nextResolve = 0,
-	gunWrapper = nil,
-	gunOriginal = nil,
-}
-
-local function silentAimActive()
-	return State["aimbot.enabled"] == true
-		and State["aimbot.silent"] == true
-		and aimbotActive()
-		and aimLocked ~= nil
-		and aimLocked.Character ~= nil
-end
-
-local function getSilentTarget()
-	if not silentAimActive() then
-		return nil
-	end
-	local char = aimLocked.Character
-	local part = char and char:FindFirstChild(State["aimbot.lockPart"] or "Head")
-	if part then
-		return { player = aimLocked, character = char, part = part }
-	end
-	return nil
-end
-
-local function getCharacterFromPart(inst)
-	local node = inst
-	for _ = 1, 6 do
-		if not node or node == workspace then
-			break
-		end
-		local ok, hum = pcall(function()
-			return node:FindFirstChildOfClass("Humanoid")
-		end)
-		if ok and hum then
-			return node
-		end
-		local okP, parent = pcall(function()
-			return node.Parent
-		end)
-		node = okP and parent or nil
-	end
-	return nil
-end
-
-local function getCharRoot(char)
-	if not char then
-		return nil
-	end
-	local root = char:FindFirstChild("HumanoidRootPart")
-	if root then
-		return root
-	end
-	local ok, primary = pcall(function()
-		return char.PrimaryPart
-	end)
-	if ok then
-		return primary
-	end
-	return nil
-end
-
-local function getEyePos(char, root)
-	local head = char and char:FindFirstChild("Head")
-	if head then
-		return head.Position
-	end
-	if root then
-		return root.Position + Vector3.new(0, 1.5, 0)
-	end
-	return nil
-end
-
-local function tryRequire(inst)
-	if not inst then
-		return nil
-	end
-	local ok, mod = pcall(require, inst)
-	if ok and type(mod) == "table" then
-		return mod
-	end
-	return nil
-end
-
-local function resolveRivalsModules()
-	local mods = ReplicatedStorage:FindFirstChild("Modules")
-	if mods then
-		if not rivals.util then
-			rivals.util = tryRequire(mods:FindFirstChild("Utility"))
-		end
-		if not rivals.cons then
-			rivals.cons = tryRequire(mods:FindFirstChild("CONSTANTS"))
-		end
-		if not rivals.elib then
-			rivals.elib = tryRequire(mods:FindFirstChild("EnumLibrary"))
-		end
-	end
-	local psc = LocalPlayer:FindFirstChild("PlayerScripts")
-	if not rivals.gun and psc then
-		local pmods = psc:FindFirstChild("Modules")
-		local itemTypes = pmods and pmods:FindFirstChild("ItemTypes")
-		if itemTypes then
-			rivals.gun = tryRequire(itemTypes:FindFirstChild("Gun"))
-		end
-	end
-	local ctrls = psc and psc:FindFirstChild("Controllers")
-	local fcInst = ctrls and ctrls:FindFirstChild("FighterController")
-	if fcInst and not rivals.fctrl then
-		rivals.fctrl = tryRequire(fcInst)
-	end
-	local rems = ReplicatedStorage:FindFirstChild("Remotes")
-	local repl = rems and rems:FindFirstChild("Replication")
-	local fighter = repl and repl:FindFirstChild("Fighter")
-	local useItem = fighter and fighter:FindFirstChild("UseItem")
-	if useItem then
-		rivals.useRem = useItem
-	end
-end
-
-local function ensureRivalsModules()
-	if rivals.util and rivals.fctrl and rivals.gun then
-		return true
-	end
-	local now = os.clock()
-	if now < rivals.nextResolve then
-		return false
-	end
-	rivals.nextResolve = now + 1
-	pcall(resolveRivalsModules)
-	return rivals.util ~= nil
-end
-
-local function getLocalFighter()
-	local fctrl = rivals.fctrl
-	if not fctrl then
-		return nil
-	end
-	local ok, lf = pcall(function()
-		local f = fctrl.LocalFighter
-		if not f and type(fctrl.GetFighter) == "function" then
-			f = fctrl:GetFighter(LocalPlayer)
-		end
-		return f
-	end)
-	if ok then
-		return lf
-	end
-	return nil
-end
-
--- Builds the same encoded camera/shot data Rivals weapons send to the server:
---   [0] = origin CFrame, [1] = look CFrame, [2] = hit instance, [3] = hit CFrame
--- The raycast uses an Include filter containing only the target's character,
--- so walls between the shooter and the target are ignored.
-local function buildAimCameraData(lf, tgt, offCf, rawCf)
-	local util = rivals.util
-	if not util or type(util.Raycast) ~= "function" then
-		return nil
-	end
-	local char = tgt.character
-	local part = tgt.part
-	if not char or not part or not part.Parent then
-		return nil
-	end
-	local hd = char:FindFirstChild("Head") or part
-	local rt = char:FindFirstChild("HumanoidRootPart") or part
-	local aPos = (hd and hd.Position) or (rt and rt.Position)
-	if not aPos then
-		return nil
-	end
-	local lc = LocalPlayer.Character
-	local lh = lc and (lc:FindFirstChild("Head") or lc:FindFirstChild("HumanoidRootPart"))
-	local cam = workspace.CurrentCamera
-	local oPos = (lh and lh.Position) or (cam and cam.CFrame.Position) or aPos
-
-	local lCf = CFrame.lookAt(oPos, aPos)
-	if offCf then
-		lCf = lCf * offCf
-	end
-	local oCf = CFrame.new(oPos) * lCf.Rotation
-
-	local wl = {}
-	if lf and type(lf.GetRaycastWhitelist) == "function" then
-		local ok, w = pcall(lf.GetRaycastWhitelist, lf, true)
-		if ok and type(w) == "table" then
-			for i, v in ipairs(w) do
-				wl[i] = v
-			end
-		end
-	end
-	if hd and not table.find(wl, hd) then
-		table.insert(wl, hd)
-	end
-	if rt and not table.find(wl, rt) then
-		table.insert(wl, rt)
-	end
-
-	local maxD = (rivals.cons and tonumber(rivals.cons.MAX_RAYCAST_DISTANCE)) or 1000
-	local okRay, ray = pcall(function()
-		return util:Raycast(oPos, oPos + lCf.LookVector * maxD, maxD, wl, Enum.RaycastFilterType.Include)
-	end)
-	if not okRay then
-		return nil
-	end
-	local hInst = (ray and ray.Instance) or hd or rt
-	local hPos = (ray and ray.Instance and ray.Position) or aPos
-	local okRel, rCf = pcall(function()
-		return hInst.CFrame:ToObjectSpace(CFrame.new(hPos))
-	end)
-	if not okRel then
-		return nil
-	end
-
-	local dat = {
-		[utf8.char(0)] = oCf,
-		[utf8.char(1)] = lCf,
-		[utf8.char(2)] = hInst,
-		[utf8.char(3)] = rCf,
-	}
-	if not rawCf then
-		if type(util.EncodeCFrame) ~= "function" then
-			return nil
-		end
-		for _, k in ipairs({ utf8.char(0), utf8.char(1), utf8.char(3) }) do
-			if dat[k] then
-				local okEnc, enc = pcall(util.EncodeCFrame, util, dat[k])
-				if not okEnc then
-					return nil
-				end
-				dat[k] = enc
-			end
-		end
-	end
-	return dat, ray, oPos, hPos
-end
-
--- Rewrites a shot packet to aim at the target while keeping the exact format
--- (encoded tables or raw CFrames) and any extra return values.
-local function rewriteCameraData(lf, tgt, data)
-	if type(data) ~= "table" or not tgt or not tgt.part or not tgt.part.Parent then
-		return nil
-	end
-	local k0, k1, k2, k3 = utf8.char(0), utf8.char(1), utf8.char(2), utf8.char(3)
-	local v0, v1 = data[k0], data[k1]
-	local encoded = type(v0) == "table" or type(v1) == "table"
-	local util = rivals.util
-	local decode = util and util.DecodeCFrame
-	local encode = util and util.EncodeCFrame
-	local cf0, cf1
-	if typeof(v0) == "CFrame" then
-		cf0 = v0
-	elseif type(v0) == "table" and type(decode) == "function" then
-		local ok, cf = pcall(decode, util, v0)
-		if ok and typeof(cf) == "CFrame" then
-			cf0 = cf
-		end
-	end
-	if typeof(v1) == "CFrame" then
-		cf1 = v1
-	elseif type(v1) == "table" and type(decode) == "function" then
-		local ok, cf = pcall(decode, util, v1)
-		if ok and typeof(cf) == "CFrame" then
-			cf1 = cf
-		end
-	end
-
-	local okPos, aimPos = pcall(function()
-		return tgt.part.Position
-	end)
-	if not okPos or aimPos == nil then
-		return nil
-	end
-	if cf0 and cf1 then
-		local out = table.clone(data)
-		local aim0 = CFrame.lookAt(cf0.Position, aimPos)
-		local aim1 = CFrame.lookAt(cf1.Position, aimPos)
-		if encoded then
-			if type(encode) ~= "function" then
-				return nil
-			end
-			local okE0, enc0 = pcall(encode, util, aim0)
-			local okE1, enc1 = pcall(encode, util, aim1)
-			if not (okE0 and okE1 and enc0 ~= nil and enc1 ~= nil) then
-				return nil
-			end
-			out[k0] = enc0
-			out[k1] = enc1
-		else
-			out[k0] = aim0
-			out[k1] = aim1
-		end
-		out[k2] = tgt.part
-		local offCf = tgt.part.CFrame:ToObjectSpace(CFrame.new(aimPos))
-		if encoded then
-			local okE3, enc3 = pcall(encode, util, offCf)
-			if okE3 then
-				out[k3] = enc3
-			else
-				out[k3] = nil
-			end
-		else
-			out[k3] = offCf
-		end
-		return out
-	end
-
-	-- Fallback when the original packet cannot be decoded: build a complete
-	-- packet in the same encoding the game used.
-	local ok, dat = pcall(buildAimCameraData, lf, tgt, nil, not encoded)
-	if ok and type(dat) == "table" then
-		return dat
-	end
-	return nil
-end
-
---// Wallbang: silent teleport
-
--- True when the target can be hit from `origin` without anything in between.
-local function isShotClear(origin, tgt)
-	local part = tgt and tgt.part
-	local char = tgt and tgt.character
-	if not origin or not part or not part.Parent then
-		return false
-	end
-	local okDir, dir = pcall(function()
-		return part.Position - origin
-	end)
-	if not okDir or typeof(dir) ~= "Vector3" then
-		return false
-	end
-	local dist = dir.Magnitude
-	if dist < 0.5 then
-		return true
-	end
-	-- Real geometry check (the target's character is NOT whitelisted, so any
-	-- wall between shooter and target shows up as the hit instance).
-	local okCast, hit = pcall(function()
-		local params = RaycastParams.new()
-		params.FilterType = Enum.RaycastFilterType.Exclude
-		params.FilterDescendantsInstances = { LocalPlayer.Character }
-		params.IgnoreWater = true
-		return workspace:Raycast(origin, dir, params)
-	end)
-	if okCast then
-		if hit == nil then
-			return true
-		end
-		return getCharacterFromPart(hit.Instance) == char
-	end
-	-- Fallback for executors without Workspace:Raycast access.
-	if rivals.util and type(rivals.util.Raycast) == "function" then
-		local okU, ray = pcall(function()
-			local wl = {}
-			if LocalPlayer.Character then
-				wl = { LocalPlayer.Character }
-			end
-			return rivals.util:Raycast(origin, origin + dir, dist, wl, Enum.RaycastFilterType.Exclude)
-		end)
-		if okU and ray and ray.Instance then
-			return getCharacterFromPart(ray.Instance) == char
-		end
-	end
-	return false
-end
-
--- True when the teleport eye position is not embedded in a wall/obstacle.
-local function isSpotClear(eyePos, tgt)
-	local part = tgt and tgt.part
-	local char = tgt and tgt.character
-	if not part or not part.Parent then
-		return false
-	end
-	local ok, blocked = pcall(function()
-		local delta = eyePos - part.Position
-		local dist = delta.Magnitude
-		if dist < 1 then
-			return false
-		end
-		local params = RaycastParams.new()
-		params.FilterType = Enum.RaycastFilterType.Exclude
-		local wl = {}
-		if LocalPlayer.Character then
-			table.insert(wl, LocalPlayer.Character)
-		end
-		if char then
-			table.insert(wl, char)
-		end
-		params.FilterDescendantsInstances = wl
-		params.IgnoreWater = true
-		local hit = workspace:Raycast(part.Position, delta, params)
-		if hit and hit.Distance and hit.Distance < dist - 0.5 then
-			return true
-		end
-		return false
-	end)
-	if not ok then
-		return true
-	end
-	return not blocked
-end
-
--- Finds a spot next to the target that has a clear line of sight to it.
-local function findTeleportCFrame(tgt)
-	local localChar = LocalPlayer.Character
-	local root = getCharRoot(localChar)
-	if not localChar or not root or not root.Parent or not tgt or not tgt.part or not tgt.part.Parent then
-		return nil
-	end
-	local okPos, targetPos = pcall(function()
-		return tgt.part.Position
-	end)
-	if not okPos or typeof(targetPos) ~= "Vector3" then
-		return nil
-	end
-	local tRoot = tgt.character and getCharRoot(tgt.character)
-	local tRootPos = tRoot and tRoot.Position
-	local baseY = (tRootPos and tRootPos.Y) or (targetPos.Y - 1.5)
-	local eyeOffset = 1.5
-	local lHead = localChar:FindFirstChild("Head")
-	if lHead then
-		pcall(function()
-			eyeOffset = math.clamp(lHead.Position.Y - root.Position.Y, 0.5, 4)
-		end)
-	end
-	local curPos = root.Position
-	local dx, dz = curPos.X - targetPos.X, curPos.Z - targetPos.Z
-	local flat = math.sqrt(dx * dx + dz * dz)
-	if flat < 0.01 then
-		local cam = workspace.CurrentCamera
-		local lv = (cam and cam.CFrame.LookVector) or Vector3.new(0, 0, -1)
-		dx, dz = -lv.X, -lv.Z
-		flat = math.sqrt(dx * dx + dz * dz)
-	end
-	if flat < 0.01 then
-		dx, dz, flat = 0, 1, 1
-	end
-	dx, dz = dx / flat, dz / flat
-
-	local dists = { 4.5, 3.5, 6, 8 }
-	local angles = { 0, 45, -45, 90, -90, 135, -135, 180 }
-	for _, d in ipairs(dists) do
-		for _, ang in ipairs(angles) do
-			local rad = math.rad(ang)
-			local cs, sn = math.cos(rad), math.sin(rad)
-			local ox = dx * cs - dz * sn
-			local oz = dx * sn + dz * cs
-			local candPos = Vector3.new(targetPos.X + ox * d, baseY, targetPos.Z + oz * d)
-			local eyePos = candPos + Vector3.new(0, eyeOffset, 0)
-			if isShotClear(eyePos, tgt) and isSpotClear(eyePos, tgt) then
-				return CFrame.new(candPos, Vector3.new(targetPos.X, eyePos.Y, targetPos.Z)), candPos
-			end
-		end
-	end
-	return nil
-end
-
--- Moves the local character to the teleport spot (all parts immediately) and
--- remembers everything needed to put it back.
-local function beginSilentTeleport(tgt)
-	local localChar = LocalPlayer.Character
-	local root = getCharRoot(localChar)
-	if not localChar or not root or not root.Parent then
-		return nil
-	end
-	local tpCF, tpPos = findTeleportCFrame(tgt)
-	if not tpCF then
-		return nil
-	end
-	local saved = {
-		char = localChar,
-		root = root,
-		cf = root.CFrame,
-		pivot = nil,
-		lv = nil,
-		av = nil,
-		active = false,
-	}
-	pcall(function()
-		saved.lv = root.AssemblyLinearVelocity
-	end)
-	pcall(function()
-		saved.av = root.AssemblyAngularVelocity
-	end)
-	local moved = false
-	local okPivot = pcall(function()
-		if type(localChar.GetPivot) == "function" and type(localChar.PivotTo) == "function" then
-			saved.pivot = localChar:GetPivot()
-		end
-	end)
-	if okPivot and saved.pivot then
-		local delta = tpPos - root.Position
-		local okMove, res = pcall(function()
-			return localChar:PivotTo(saved.pivot + delta)
-		end)
-		moved = okMove and res ~= false
-	end
-	if not moved then
-		moved = pcall(function()
-			root.CFrame = tpCF
-		end)
-	end
-	if not moved then
-		return nil
-	end
-	saved.active = true
-	return saved
-end
-
-local function endSilentTeleport(saved)
-	if not saved or not saved.active then
-		return
-	end
-	saved.active = false
-	local char, root = saved.char, saved.root
-	if not char or not root or not root.Parent then
-		return
-	end
-	local restored = false
-	if saved.pivot then
-		local okR = pcall(function()
-			char:PivotTo(saved.pivot)
-		end)
-		restored = okR
-	end
-	if not restored and saved.cf then
-		pcall(function()
-			root.CFrame = saved.cf
-		end)
-	end
-	if saved.lv then
-		pcall(function()
-			root.AssemblyLinearVelocity = saved.lv
-		end)
-	end
-	if saved.av then
-		pcall(function()
-			root.AssemblyAngularVelocity = saved.av
-		end)
-	end
-end
-
-local function wallbangTeleportNeeded(tgt)
-	if State["rivals.wallbang"] ~= true or not tgt or not tgt.part or not tgt.part.Parent then
-		return false
-	end
-	local localChar = LocalPlayer.Character
-	local root = getCharRoot(localChar)
-	local cam = workspace.CurrentCamera
-	local eye = getEyePos(localChar, root) or (cam and cam.CFrame.Position)
-	if not eye then
-		return false
-	end
-	local clear = isShotClear(eye, tgt)
-	return not clear
-end
-
-local function wallbangActive()
-	local tgt = wallbangTarget
-	return State["rivals.wallbang"] == true and tgt ~= nil and tgt.character ~= nil and tgt.part ~= nil and tgt.part.Parent ~= nil
-end
-
-local function getShotTarget()
-	local silent = getSilentTarget()
-	if silent then
-		return silent
-	end
-	if wallbangActive() then
-		return wallbangTarget
-	end
-	return nil
-end
-
---// Fire rate / equipped weapon helpers
-
-local function setFastCooldown(eq)
-	if not eq then
-		return
-	end
-	local cd = 0.00002
-	local now = tick()
-	eq._shoot_cooldown = now + cd
-	eq._shoot_cooldown_no_ammo = 0
-	eq._reload_cooldown = 0
-	eq._reload_cancel_cooldown = 0
-	eq._is_revolver_quick_shooting = nil
-	eq._is_input_queueing = false
-	local inf = eq.Info
-	if type(inf) == "table" then
-		inf.ShootCooldown = cd
-		inf.BurstCooldown = cd
-		inf.QuickShotCooldown = cd
-	end
-end
-
-local function getEquippedGun(lf)
-	if not lf then
-		return nil
-	end
-	local eq = lf.EquippedItem
-	if not eq or eq._destroyed then
-		return nil
-	end
-	if eq.IsEquipped == false then
-		return nil
-	end
-	local inf = eq.Info
-	local ic = inf and inf.Class
-	local it = inf and inf.Type
-	local melee = ic == "Melee" or it == "Melee" or (type(eq.StartShooting) ~= "function" and type(eq.Swing) == "function")
-	if melee then
-		return nil
-	end
-	if type(eq.StartShooting) == "function" or type(eq.Input) == "function" or (ic ~= nil and ic ~= "Utility" and ic ~= "Consumable") then
-		return eq
-	end
-	return nil
-end
-
---// Gun.StartShooting wrapper (plain table assignment; no hookfunction)
-
--- Builds the replacement shot payload for the results returned by
--- Gun.StartShooting. Must be called while the character is still at the
--- firing position (for wallbang: while it is teleported next to the target),
--- so the packet origin matches where the shot is actually fired from.
--- Returns (resultIndex, newPayload).
-local function computeGunRewrite(rets, tgt, lf, useLocalOrigin)
-	if not rets or not tgt or not tgt.part or not tgt.part.Parent then
-		return nil, nil
-	end
-	local idx = nil
-	if rets[1] == true and rets[2] == "StartShooting" then
-		idx = 3
-	else
-		for i = 3, rets.n or #rets do
-			local v = rets[i]
-			if type(v) == "table" and (v[utf8.char(0)] ~= nil or v[utf8.char(1)] ~= nil) then
-				idx = i
-				break
-			end
-		end
-	end
-	if not idx then
-		return nil, nil
-	end
-	local newData = nil
-	if not useLocalOrigin and type(rets[idx]) == "table" then
-		local okR, d = pcall(rewriteCameraData, lf, tgt, rets[idx])
-		if okR and d then
-			newData = d
-		end
-	end
-	if not newData then
-		-- Teleported shots (and packets that could not be rewritten) are built
-		-- from scratch using the character's current (teleported) head position
-		-- as the origin, in the same encoding the original packet used.
-		local encoded = true
-		if type(rets[idx]) == "table" then
-			local v0, v1 = rets[idx][utf8.char(0)], rets[idx][utf8.char(1)]
-			if typeof(v0) == "CFrame" or typeof(v1) == "CFrame" then
-				encoded = false
-			end
-		end
-		local okB, d = pcall(buildAimCameraData, lf, tgt, nil, not encoded)
-		if okB and type(d) == "table" then
-			newData = d
-		end
-	end
-	if newData then
-		return idx, newData
-	end
-	return nil, nil
-end
-
-local function installRivalsGunHook()
-	if rivals.gunWrapper then
-		return true
-	end
-	if not rivals.gun then
-		ensureRivalsModules()
-	end
-	local gun = rivals.gun
-	if not gun or type(gun.StartShooting) ~= "function" then
-		return false
-	end
-	local original = gun.StartShooting
-	local wrapper
-	wrapper = function(self, ...)
-		local isLocal = true
-		local okSelf, cf = pcall(function()
-			return self and self.ClientFighter
-		end)
-		if okSelf and cf and cf.IsLocalPlayer ~= nil then
-			isLocal = cf.IsLocalPlayer == true
-		end
-		if not isLocal then
-			return original(self, ...)
-		end
-		local okTgt, tgt = pcall(getShotTarget)
-		if not okTgt or not tgt then
-			return original(self, ...)
-		end
-		local args = table.pack(...)
-		local tp = nil
-		pcall(function()
-			if wallbangTeleportNeeded(tgt) then
-				tp = beginSilentTeleport(tgt)
-			end
-		end)
-		local rets
-		local newIdx, newData = nil, nil
-		local okCall, err = pcall(function()
-			rets = table.pack(original(self, table.unpack(args, 1, args.n)))
-			local lf = getLocalFighter()
-			local okW, i, d = pcall(computeGunRewrite, rets, tgt, lf, tp ~= nil)
-			if okW and i and d then
-				newIdx, newData = i, d
-			end
-		end)
-		if tp then
-			pcall(endSilentTeleport, tp)
-		end
-		if not okCall then
-			error(err, 0)
-		end
-		if newIdx and newData then
-			rets[newIdx] = newData
-			if (rets.n or #rets) < newIdx then
-				rets.n = newIdx
-			end
-		end
-		return table.unpack(rets, 1, rets.n)
-	end
-	gun.StartShooting = wrapper
-	rivals.gunWrapper = wrapper
-	rivals.gunOriginal = original
-	return true
-end
-
-local function fireRivalsWeapon(tgt)
-	local lf = getLocalFighter()
-	if not lf or not tgt then
-		return false
-	end
-	local eq = getEquippedGun(lf)
-	if not eq then
-		return false
-	end
-	pcall(setFastCooldown, eq)
-
-	local called = false
-	if type(eq.Input) == "function" then
-		local okI, did = pcall(eq.Input, eq, "StartShooting", false, false)
-		if okI and did then
-			called = true
-		end
-	end
-	if not called and type(eq.StartShooting) == "function" then
-		local okS = pcall(eq.StartShooting, eq, false, false)
-		if okS then
-			called = true
-		end
-	end
-	if called then
-		return true
-	end
-
-	-- Server-side fallback: send the shot through the same remote the weapon uses.
-	local oid = nil
-	if type(eq.Get) == "function" then
-		local okG, id = pcall(eq.Get, eq, "ObjectID")
-		if okG then
-			oid = id
-		end
-	elseif eq.ObjectID ~= nil then
-		oid = eq.ObjectID
-	end
-	local act = nil
-	if type(eq.ToEnum) == "function" then
-		local okT, v = pcall(eq.ToEnum, eq, "StartShooting")
-		if okT then
-			act = v
-		end
-	end
-	if act == nil and rivals.elib and type(rivals.elib.ToEnum) == "function" then
-		local okT, v = pcall(rivals.elib.ToEnum, rivals.elib, "StartShooting")
-		if okT then
-			act = v
-		end
-	end
-	if not (oid and act and rivals.useRem and type(rivals.useRem.FireServer) == "function") then
-		return false
-	end
-	local tp = nil
-	pcall(function()
-		if wallbangTeleportNeeded(tgt) then
-			tp = beginSilentTeleport(tgt)
-		end
-	end)
-	local okB, enc = pcall(buildAimCameraData, lf, tgt, nil, false)
-	local sent = false
-	if okB and type(enc) == "table" then
-		local okR = pcall(function()
-			rivals.useRem:FireServer(oid, act, { [utf8.char(1)] = enc }, nil)
-		end)
-		sent = okR
-	end
-	if tp then
-		pcall(endSilentTeleport, tp)
-	end
-	return sent
-end
-
-local function fireGeneric()
-	if type(mouse1click) == "function" then
-		local ok = pcall(mouse1click)
-		if ok then
-			return true
-		end
-	end
-	if type(mouse1press) == "function" and not wallbangMouseDown then
-		wallbangMouseDown = true
-		pcall(mouse1press)
-		task.delay(0.04, function()
-			if type(mouse1release) == "function" then
-				pcall(mouse1release)
-			end
-			wallbangMouseDown = false
-		end)
-		return true
-	end
-	local char = LocalPlayer.Character
-	local tool = char and char:FindFirstChildOfClass("Tool")
-	if tool then
-		local ok = pcall(function()
-			tool:Activate()
-		end)
-		if ok then
-			return true
-		end
-	end
-	return false
-end
-
-local function fireWeapon(tgt)
-	if fireRivalsWeapon(tgt) then
-		return true
-	end
-	return fireGeneric()
-end
-
-function resetWallbang()
-	wallbangTarget = nil
-	wallbangLastFire = -math.huge
-	if wallbangMouseDown and type(mouse1release) == "function" then
-		pcall(mouse1release)
-	end
-	wallbangMouseDown = false
-end
-
-local function findWallbangTarget(cam, vp)
-	local localChar = LocalPlayer.Character
-	local localHum = localChar and localChar:FindFirstChildOfClass("Humanoid")
-	if not localChar or (localHum and localHum.Health <= 0) then
-		return nil
-	end
-	local lockPart = State["rivals.lockPart"] or "Head"
-	local fov = tonumber(State["rivals.fov"]) or 250
-	local maxDist = tonumber(State["rivals.maxDistance"]) or 1000
-	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-	local camPos = cam.CFrame.Position
-	local best = nil
-	local bestScore = math.huge
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LocalPlayer and p.Character then
-			local char = p.Character
-			local part = char:FindFirstChild(lockPart)
-			local hum = char:FindFirstChildOfClass("Humanoid")
-			if part and hum then
-				local ok = true
-				if State["rivals.teamCheck"] and isTeammate(p) then
-					ok = false
-				end
-				if ok and State["rivals.aliveCheck"] and hum.Health <= 0 then
-					ok = false
-				end
-				if ok then
-					local worldDist = (part.Position - camPos).Magnitude
-					if worldDist <= maxDist then
-						local screen, onScreen = cam:WorldToViewportPoint(part.Position)
-						if onScreen and screen.Z > 0 then
-							local screenDist = (center - Vector2.new(screen.X, screen.Y)).Magnitude
-							if screenDist <= fov then
-								local score = screenDist + worldDist * 0.01
-								if score < bestScore then
-									bestScore = score
-									best = { player = p, character = char, part = part }
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-	return best
-end
-
---// No Spread
-
-local SPREAD_FIELDS = { "ShootAccuracy", "ShootSpread", "QuickShotSpread", "ShootSpreadConsistent", "AimSpreadMultiplier" }
-local spreadSaved = setmetatable({}, { __mode = "k" })
-
-local function restoreSpreadItem(item)
-	local saved = spreadSaved[item]
-	if not saved then
-		return
-	end
-	spreadSaved[item] = nil
-	local info = item.Info
-	if type(info) ~= "table" then
-		return
-	end
-	for _, f in ipairs(SPREAD_FIELDS) do
-		pcall(function()
-			info[f] = saved[f]
-		end)
-	end
-end
-
-local function restoreAllSpread()
-	for item in pairs(spreadSaved) do
-		restoreSpreadItem(item)
-	end
-end
-
-local function updateNoSpread()
-	local want = State["rivals.noSpread"] == true
-	local current = nil
-	if want then
-		local lf = getLocalFighter()
-		local eq = getEquippedGun(lf)
-		local info = eq and eq.Info
-		if type(info) == "table" then
-			current = eq
-			local saved = spreadSaved[eq]
-			if not saved then
-				saved = {}
-				for _, f in ipairs(SPREAD_FIELDS) do
-					local ok, v = pcall(function()
-						return info[f]
-					end)
-					saved[f] = ok and v or nil
-				end
-				spreadSaved[eq] = saved
-			end
-			for _, f in ipairs(SPREAD_FIELDS) do
-				local val = (f == "ShootSpreadConsistent") and true or 0
-				pcall(function()
-					info[f] = val
-				end)
-			end
-		end
-	end
-	for item in pairs(spreadSaved) do
-		if item ~= current then
-			restoreSpreadItem(item)
-		end
-	end
-end
-
---// Spinbot
-
-local spinState = {
-	displaced = false,
-	realCF = nil,
-	char = nil,
-	root = nil,
-	yaw = 0,
-}
-
-local function restoreSpin()
-	local st = spinState
-	if not st.displaced then
-		return
-	end
-	st.displaced = false
-	local root = st.root
-	local real = st.realCF
-	st.realCF = nil
-	if root and root.Parent and real then
-		pcall(function()
-			root.CFrame = real
-		end)
-	end
-end
-
-local function updateSpinbot(dt)
-	if State["rivals.spinbot"] ~= true then
-		if spinState.displaced then
-			restoreSpin()
-		end
-		return
-	end
-	local char = LocalPlayer.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not char or not root or not root.Parent or (hum and hum.Health <= 0) then
-		if spinState.displaced then
-			restoreSpin()
-		end
-		return
-	end
-	if spinState.displaced and spinState.root ~= root then
-		restoreSpin()
-	end
-	local current = root.CFrame
-	local speed = tonumber(State["rivals.spinSpeed"]) or 720
-	spinState.yaw = (spinState.yaw + math.rad(speed) * math.max(tonumber(dt) or 0, 0)) % (math.pi * 2)
-	local ok = pcall(function()
-		root.CFrame = CFrame.new(current.Position) * CFrame.Angles(0, spinState.yaw, 0)
-	end)
-	if ok then
-		spinState.displaced = true
-		spinState.realCF = current
-		spinState.char = char
-		spinState.root = root
-	end
-end
-
-connect(RunService.Heartbeat, function(dt)
-	local okS, errS = pcall(updateSpinbot, dt)
-	if not okS then
-		warn("[AirHubMenu] Spinbot error: " .. tostring(errS))
-	end
-	local okN, errN = pcall(updateNoSpread)
-	if not okN then
-		warn("[AirHubMenu] NoSpread error: " .. tostring(errN))
-	end
-end)
-
-RunService:BindToRenderStep("AirHubUI_SpinRestore", Enum.RenderPriority.First.Value - 1, function()
-	if spinState.displaced then
-		pcall(restoreSpin)
-	end
-end)
-
---// Per-frame Rivals update
-
-local function updateRivals(cam, vp)
-	-- No Spread is independent of Wallbang / Silent Aim.
-	local okNS, errNS = pcall(updateNoSpread)
-	if not okNS then
-		warn("[AirHubMenu] NoSpread error: " .. tostring(errNS))
-	end
-	local wallbangOn = State["rivals.wallbang"] == true
-	local silentMode = State["aimbot.enabled"] == true and State["aimbot.silent"] == true and aimbotActive()
-	if wallbangOn or silentMode then
-		ensureRivalsModules()
-		pcall(installRivalsGunHook)
-	elseif State["rivals.noSpread"] == true then
-		ensureRivalsModules()
-	end
-
-	if not wallbangOn and not silentMode then
-		if wallbangTarget then
-			resetWallbang()
-		end
-		return
-	end
-
-	local silentTgt = getSilentTarget()
-	local wbTarget = nil
-	if wallbangOn then
-		wbTarget = findWallbangTarget(cam, vp)
-		if aimbotActive() and aimLocked and aimLocked.Character then
-			local part = aimLocked.Character:FindFirstChild(State["rivals.lockPart"] or "Head")
-			if part then
-				wbTarget = { player = aimLocked, character = aimLocked.Character, part = part }
-			end
-		end
-	end
-	wallbangTarget = wbTarget
-
-	local shotTarget = silentTgt or wbTarget
-	if not shotTarget then
-		wallbangLastFire = 0
-		return
-	end
-
-	if State["rivals.autoFire"] then
-		local interval = math.max(tonumber(State["rivals.fireRate"]) or 100, 30) / 1000
-		local now = os.clock()
-		if now - wallbangLastFire >= interval then
-			wallbangLastFire = now
-			fireWeapon(shotTarget)
-		end
-	end
-end
-
--- Restores every Rivals-side mutation before unload.
-local function shutdownRivals()
-	resetWallbang()
-	pcall(restoreSpin)
-	pcall(restoreAllSpread)
-	pcall(function()
-		RunService:UnbindFromRenderStep("AirHubUI_SpinRestore")
-	end)
-	if rivals.gunWrapper then
-		local gun = rivals.gun
-		if gun and gun.StartShooting == rivals.gunWrapper and rivals.gunOriginal then
-			pcall(function()
-				gun.StartShooting = rivals.gunOriginal
-			end)
-		end
-		rivals.gunWrapper = nil
-		rivals.gunOriginal = nil
-	end
-end
-
---// Crosshair
-
-local function updateCrosshair(vp, mouse)
-	if State["crosshair.enabled"] then
-		local axisX, axisY
-		if State["crosshair.position"] == "Center" then
-			axisX, axisY = vp.X * 0.5, vp.Y * 0.5
-		else
-			axisX, axisY = mouse.X, mouse.Y
-		end
-		local rot = math.rad(State["crosshair.rotation"])
-		local gap = State["crosshair.gapSize"]
-		local size = State["crosshair.size"]
-		local thickness = State["crosshair.thickness"]
-		local color = State["crosshair.color"]
-		local transparency = State["crosshair.transparency"]
-		local cosR, sinR = math.cos(rot), math.sin(rot)
-		local cosN, sinN = math.cos(-rot), math.sin(-rot)
-
-		setLine(crossLines[1], Vector2.new(axisX - cosR * gap, axisY - sinR * gap), Vector2.new(axisX - cosR * (size + gap), axisY - sinR * (size + gap)), color, transparency, thickness)
-		setLine(crossLines[2], Vector2.new(axisX + cosR * gap, axisY + sinR * gap), Vector2.new(axisX + cosR * (size + gap), axisY + sinR * (size + gap)), color, transparency, thickness)
-		setLine(crossLines[3], Vector2.new(axisX - sinN * gap, axisY - cosN * gap), Vector2.new(axisX - sinN * (size + gap), axisY - cosN * (size + gap)), color, transparency, thickness)
-		setLine(crossLines[4], Vector2.new(axisX + sinN * gap, axisY + cosN * gap), Vector2.new(axisX + sinN * (size + gap), axisY + cosN * (size + gap)), color, transparency, thickness)
-
-		if State["crosshair.centerDot"] then
-			setCircle(crossDot, crossDotStroke, Vector2.new(axisX, axisY), State["crosshair.centerDotSize"], State["crosshair.centerDotColor"], State["crosshair.centerDotTransparency"], State["crosshair.centerDotThickness"] or 1, State["crosshair.centerDotFilled"])
-		else
-			crossDot.Visible = false
-		end
-	else
-		for i = 1, 4 do
-			crossLines[i].Visible = false
-		end
-		crossDot.Visible = false
-	end
-end
-
---// Wall Hack (ESP / Boxes / Chams / Tracers / Head Dots / Health Bars)
-
-local FONT_MAP = {
-	UI = Enum.Font.GothamMedium,
-	System = Enum.Font.SourceSans,
-	Plex = Enum.Font.Roboto,
-	Monospace = Enum.Font.Code,
-}
-
-local function getVisualTarget()
-	local player, part = nil, nil
-	if aimLocked and aimLocked.Character then
-		player = aimLocked
-		part = aimLocked.Character:FindFirstChild(State["aimbot.lockPart"] or "Head") or aimLocked.Character:FindFirstChild("Head")
-	end
-	if not player and wallbangTarget and wallbangTarget.player and wallbangTarget.character == wallbangTarget.player.Character then
-		player = wallbangTarget.player
-		part = wallbangTarget.part
-		if not part or not part.Parent then
-			part = wallbangTarget.character and (wallbangTarget.character:FindFirstChild("Head") or wallbangTarget.character:FindFirstChild("HumanoidRootPart"))
-		end
-	end
-	return player, part
-end
-
-local function updateSnapline(cam, vp, mouse, targetPlayer, targetPart)
-	if not State["wallhack.enabled"] or not State["visuals.snaplines.enabled"] or not targetPlayer or not targetPart or not targetPart.Parent then
-		snapLine.Visible = false
-		return
-	end
-	local screen, onScreen = cam:WorldToViewportPoint(targetPart.Position)
-	if not onScreen or screen.Z <= 0 then
-		snapLine.Visible = false
-		return
-	end
-	local from
-	local startFrom = State["visuals.snaplines.startFrom"]
-	if startFrom == "Center" then
-		from = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-	elseif startFrom == "Mouse" then
-		from = Vector2.new(mouse.X, mouse.Y)
-	else
-		from = Vector2.new(vp.X * 0.5, vp.Y)
-	end
-	setLine(snapLine, from, Vector2.new(screen.X, screen.Y), resolveVisualColor(State["visuals.snaplines.color"], false), State["visuals.snaplines.transparency"], State["visuals.snaplines.thickness"])
-end
-
-local function updatePlayers(cam, vp, mouse)
-	if not State["wallhack.enabled"] then
-		for _, v in pairs(playerVisuals) do
-			hidePlayerVisuals(v)
-		end
-		snapLine.Visible = false
-		return
-	end
-
-	local targetPlayer, targetPart = getVisualTarget()
-	local targetShown = false
-
-	local espOn = State["esp.enabled"] == true
-	local boxesOn = State["boxes.enabled"] == true
-	local tracersOn = State["tracers.enabled"] == true
-	local headDotsOn = State["headdots.enabled"] == true
-	local healthBarsOn = State["healthbar.enabled"] == true
-	local chamsOn = State["chams.enabled"] == true
-	local boxType3D = State["boxes.type"] == "3D"
-
-	local localChar = LocalPlayer.Character
-	local localRoot = localChar and localChar:FindFirstChild("HumanoidRootPart")
-	local localPos = localRoot and localRoot.Position
-
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= LocalPlayer then
-			local v = playerVisuals[p]
-			local char = p.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local root = char and char:FindFirstChild("HumanoidRootPart")
-			local head = char and char:FindFirstChild("Head")
-			if not (char and hum and root and head) then
-				if v then
-					hidePlayerVisuals(v)
-				end
-			else
-				local pass = true
-				if State["wallhack.aliveCheck"] and hum.Health <= 0 then
-					pass = false
-				end
-				if pass and State["wallhack.teamCheck"] and isTeammate(p) then
-					pass = false
-				end
-				if not pass then
-					if v then
-						hidePlayerVisuals(v)
-					end
-				else
-					v = v or getVisuals(p)
-					local isTarget = targetPlayer ~= nil and targetPlayer == p
-					if isTarget then
-						targetShown = true
-					end
-					local rootScreen, rootOnScreen = cam:WorldToViewportPoint(root.Position)
-					local headScreen, headOnScreen = cam:WorldToViewportPoint(head.Position)
-					if not rootOnScreen then
-						hidePlayerVisuals(v)
-					else
-						--// ESP text
-						if espOn and headOnScreen then
-							local tool = char:FindFirstChildOfClass("Tool")
-							local name = (p.DisplayName == p.Name) and p.Name or (p.DisplayName .. " {" .. p.Name .. "}")
-							local content = ""
-							if State["esp.displayName"] then
-								content = name
-							end
-							if State["esp.displayHealth"] then
-								content = "(" .. tostring(math.floor(hum.Health)) .. ")" .. (State["esp.displayName"] and " " or "") .. content
-							end
-							if State["esp.displayDistance"] then
-								local dist = 0
-								if localPos then
-									dist = math.floor((root.Position - localPos).Magnitude)
-								end
-								content = content .. " [" .. tostring(dist) .. "]"
-							end
-							local text = (tool and ("[" .. tool.Name .. "]\n") or "") .. content
-							setTextLabel(v.esp, Vector2.new(headScreen.X, headScreen.Y - State["esp.offset"] - (tool and 10 or 0)), text, resolveVisualColor(State["esp.textColor"], isTarget), State["esp.textTransparency"], State["esp.textSize"], State["esp.outline"], State["esp.outlineColor"], FONT_MAP[State["esp.textFont"]] or Enum.Font.GothamMedium)
-						else
-							v.esp.Visible = false
-						end
-
-						--// Box
-						if boxesOn then
-							local color = resolveVisualColor(State["boxes.color"], isTarget)
-							local transparency = State["boxes.transparency"]
-							local thickness = State["boxes.thickness"]
-							if boxType3D then
-								v.box.Visible = false
-								local size = root.Size * State["boxes.increase"]
-								local cf = root.CFrame
-								local tl = cam:WorldToViewportPoint((cf * CFrame.new(size.X, size.Y, 0)).Position)
-								local tr = cam:WorldToViewportPoint((cf * CFrame.new(-size.X, size.Y, 0)).Position)
-								local bl = cam:WorldToViewportPoint((cf * CFrame.new(size.X, -size.Y - 0.5, 0)).Position)
-								local br = cam:WorldToViewportPoint((cf * CFrame.new(-size.X, -size.Y - 0.5, 0)).Position)
-								if tl.Z > 0 and tr.Z > 0 and bl.Z > 0 and br.Z > 0 then
-									setLine(v.boxLines[1], Vector2.new(tl.X, tl.Y), Vector2.new(tr.X, tr.Y), color, transparency, thickness)
-									setLine(v.boxLines[2], Vector2.new(tr.X, tr.Y), Vector2.new(br.X, br.Y), color, transparency, thickness)
-									setLine(v.boxLines[3], Vector2.new(bl.X, bl.Y), Vector2.new(tl.X, tl.Y), color, transparency, thickness)
-									setLine(v.boxLines[4], Vector2.new(br.X, br.Y), Vector2.new(bl.X, bl.Y), color, transparency, thickness)
-								else
-									for i = 1, 4 do
-										v.boxLines[i].Visible = false
-									end
-								end
-							else
-								for i = 1, 4 do
-									v.boxLines[i].Visible = false
-								end
-								local headOff = cam:WorldToViewportPoint(head.Position + Vector3.new(0, 0.5, 0))
-								local legsOff = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 3, 0))
-								local width = 2000 / rootScreen.Z
-								local height = headOff.Y - legsOff.Y
-								if height < 1 then
-									height = 1
-								end
-								setBox(v.box, v.boxStroke, Vector2.new(rootScreen.X - width * 0.5, rootScreen.Y - height * 0.5), Vector2.new(width, height), color, transparency, thickness, State["boxes.filled"])
-							end
-						else
-							v.box.Visible = false
-							for i = 1, 4 do
-								v.boxLines[i].Visible = false
-							end
-						end
-
-						--// Tracer
-						if tracersOn then
-							local from
-							local startFrom = State["tracers.startFrom"]
-							if startFrom == "Center" then
-								from = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-							elseif startFrom == "Mouse" then
-								from = Vector2.new(mouse.X, mouse.Y)
-							else
-								from = Vector2.new(vp.X * 0.5, vp.Y)
-							end
-							local toPoint
-							if boxType3D then
-								toPoint = cam:WorldToViewportPoint((root.CFrame * CFrame.new(0, -root.Size.Y - 0.5, 0)).Position)
-							else
-								toPoint = cam:WorldToViewportPoint(root.Position - Vector3.new(0, 2.5, 0))
-							end
-							if toPoint.Z > 0 then
-								setLine(v.tracer, from, Vector2.new(toPoint.X, toPoint.Y), resolveVisualColor(State["tracers.color"], isTarget), State["tracers.transparency"], State["tracers.thickness"])
-							else
-								v.tracer.Visible = false
-							end
-						else
-							v.tracer.Visible = false
-						end
-
-						--// Head dot
-						if headDotsOn and headOnScreen then
-							local top = cam:WorldToViewportPoint((head.CFrame * CFrame.new(0, head.Size.Y * 0.5, 0)).Position)
-							local bottom = cam:WorldToViewportPoint((head.CFrame * CFrame.new(0, -head.Size.Y * 0.5, 0)).Position)
-							local radius = math.abs(top.Y - bottom.Y) - 3
-							if radius < 1 then
-								radius = 1
-							end
-							setCircle(v.headDot, v.headDotStroke, Vector2.new(headScreen.X, headScreen.Y), radius, resolveVisualColor(State["headdots.color"], isTarget), State["headdots.transparency"], State["headdots.thickness"], State["headdots.filled"])
-						else
-							v.headDot.Visible = false
-						end
-
-						--// Health bar
-						if healthBarsOn and rootScreen.Z > 0 then
-							local frac = 0
-							if hum.MaxHealth > 0 then
-								frac = math.clamp(hum.Health / hum.MaxHealth, 0, 1)
-							end
-							local r = 255 - math.floor(frac * 255)
-							local g = math.floor(frac * 255)
-							local b = math.clamp(math.floor(State["healthbar.blue"]), 0, 255)
-							local fillColor = Color3.fromRGB(math.clamp(r, 0, 255), math.clamp(g, 0, 255), b)
-							local hbSize = State["healthbar.size"]
-							local offset = State["healthbar.offset"]
-							local posType = State["healthbar.position"]
-							local outlinePos, outlineSize, fillPos, fillSize
-							if posType == "Top" or posType == "Bottom" then
-								local w = 2000 / rootScreen.Z
-								outlineSize = Vector2.new(w, hbSize)
-								if posType == "Top" then
-									outlinePos = Vector2.new(rootScreen.X - w * 0.5, rootScreen.Y - w * 0.5 - offset)
-								else
-									outlinePos = Vector2.new(rootScreen.X - w * 0.5, rootScreen.Y + w * 0.5 + offset)
-								end
-								fillPos = outlinePos
-								fillSize = Vector2.new(w * frac, hbSize)
-							else
-								local h = 2500 / rootScreen.Z
-								local sideX
-								if posType == "Left" then
-									local side = cam:WorldToViewportPoint((root.CFrame * CFrame.new(root.Size.X, root.Size.Y * 0.5, 0)).Position)
-									sideX = side.X - offset
-								else
-									local side = cam:WorldToViewportPoint((root.CFrame * CFrame.new(-root.Size.X, root.Size.Y * 0.5, 0)).Position)
-									sideX = side.X + offset
-								end
-								outlineSize = Vector2.new(hbSize, h)
-								outlinePos = Vector2.new(sideX, rootScreen.Y - h * 0.5)
-								fillSize = Vector2.new(hbSize, h * frac)
-								fillPos = Vector2.new(outlinePos.X, outlinePos.Y + h - h * frac)
-							end
-							v.hbOutline.Position = UDim2.fromOffset(outlinePos.X, outlinePos.Y)
-							v.hbOutline.Size = UDim2.fromOffset(outlineSize.X, outlineSize.Y)
-							v.hbOutline.BackgroundTransparency = 1
-							v.hbOutline.Visible = true
-							v.hbStroke.Color = State["healthbar.outlineColor"]
-							v.hbStroke.Thickness = 2
-							v.hbStroke.Transparency = State["healthbar.transparency"]
-							v.hbFill.Position = UDim2.fromOffset(fillPos.X, fillPos.Y)
-							v.hbFill.Size = UDim2.fromOffset(fillSize.X, fillSize.Y)
-							v.hbFill.BackgroundColor3 = fillColor
-							v.hbFill.BackgroundTransparency = State["healthbar.transparency"]
-							v.hbFill.Visible = true
-						else
-							v.hbOutline.Visible = false
-							v.hbFill.Visible = false
-						end
-
-						--// Chams (per body part, screen-space bounding boxes)
-						if chamsOn then
-							local parts = {}
-							for _, d in ipairs(char:GetDescendants()) do
-								if d:IsA("BasePart") and d.Name ~= "HumanoidRootPart" and d.Transparency < 1 then
-									parts[#parts + 1] = d
-								end
-							end
-							if not State["chams.entireBody"] then
-								local filtered = {}
-								for _, part in ipairs(parts) do
-									if MAIN_CHAM_PARTS[part.Name] then
-										filtered[#filtered + 1] = part
-									end
-								end
-								if #filtered > 0 then
-									parts = filtered
-								end
-							end
-							local ci = 0
-							local chamColor = resolveVisualColor(State["chams.color"], isTarget)
-							local chamTransparency = State["chams.transparency"]
-							local chamFilled = State["chams.filled"]
-							local chamThickness = State["chams.thickness"]
-							for _, part in ipairs(parts) do
-								local cf, half = part.CFrame, part.Size * 0.5
-								local minX, minY, maxX, maxY = math.huge, math.huge, -math.huge, -math.huge
-								local okAll = true
-								for _, sx in ipairs({ -1, 1 }) do
-									for _, sy in ipairs({ -1, 1 }) do
-										for _, sz in ipairs({ -1, 1 }) do
-											local pos = cam:WorldToViewportPoint((cf * CFrame.new(sx * half.X, sy * half.Y, sz * half.Z)).Position)
-											if pos.Z <= 0 then
-												okAll = false
-												break
-											end
-											if pos.X < minX then
-												minX = pos.X
-											end
-											if pos.X > maxX then
-												maxX = pos.X
-											end
-											if pos.Y < minY then
-												minY = pos.Y
-											end
-											if pos.Y > maxY then
-												maxY = pos.Y
-											end
-										end
-										if not okAll then
-											break
-										end
-									end
-									if not okAll then
-										break
-									end
-								end
-								local w, h = maxX - minX, maxY - minY
-								if okAll and w > 1 and h > 1 then
-									ci += 1
-									local c = v.chams[ci]
-									if not c then
-										c = newChamFrame()
-										v.chams[ci] = c
-									end
-									local f = c.f
-									f.Position = UDim2.fromOffset(minX, minY)
-									f.Size = UDim2.fromOffset(w, h)
-									f.BackgroundColor3 = chamColor
-									if chamFilled then
-										f.BackgroundTransparency = chamTransparency
-										c.s.Transparency = 1
-									else
-										f.BackgroundTransparency = 1
-										c.s.Color = chamColor
-										c.s.Thickness = chamThickness
-										c.s.Transparency = chamTransparency
-									end
-									f.Visible = true
-								end
-							end
-							for i = ci + 1, #v.chams do
-								v.chams[i].f.Visible = false
-							end
-						else
-							for _, c in ipairs(v.chams) do
-								c.f.Visible = false
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-	updateSnapline(cam, vp, mouse, targetShown and targetPlayer or nil, targetPart)
-end
-
-local wmFps = 60
-local wmLastClock = os.clock()
-local function updateWatermark(targetPlayer)
-	if not State["visuals.watermark"] then
-		watermark.Visible = false
-		return
-	end
-	local now = os.clock()
-	local dt = now - wmLastClock
-	wmLastClock = now
-	if dt > 0.0005 and dt < 1 then
-		wmFps = wmFps * 0.9 + (1 / dt) * 0.1
-	end
-	watermarkAccent.BackgroundColor3 = State["visuals.rainbow"] and rainbowColor() or Theme.Accent
-	local targetName = "none"
-	if targetPlayer then
-		targetName = targetPlayer.DisplayName or targetPlayer.Name
-	end
-	watermarkLabel.Text = "AIRHUB  //  " .. AIRHUB_VERSION .. "  //  " .. tostring(math.floor(wmFps + 0.5)) .. " FPS  //  target: " .. targetName
-	watermark.Visible = true
-end
-
---// Render loop
-
-local renderLogged = {}
-local function safeRenderStep(name, fn)
-	local ok, err = pcall(fn)
-	if not ok and not renderLogged[name] then
-		renderLogged[name] = true
-		warn("[AirHubMenu] " .. tostring(name) .. " error: " .. tostring(err))
-	end
-end
-
-local function render()
-	local cam = workspace.CurrentCamera
-	if not cam then
-		return
-	end
-	local vp = cam.ViewportSize
-	local mouse = UserInputService:GetMouseLocation()
-	safeRenderStep("updateAim", function()
-		updateAim(cam, mouse, vp)
-	end)
-	safeRenderStep("updateFovCircle", function()
-		updateFovCircle(mouse)
-	end)
-	safeRenderStep("updateRivals", function()
-		updateRivals(cam, vp)
-	end)
-	safeRenderStep("updateCrosshair", function()
-		updateCrosshair(vp, mouse)
-	end)
-	safeRenderStep("updatePlayers", function()
-		updatePlayers(cam, vp, mouse)
-	end)
-	safeRenderStep("updateWatermark", function()
-		updateWatermark((getVisualTarget()))
-	end)
-end
-
--- Bound near the very end of the render step (after the default camera module
--- and after most game camera scripts) so the aimbot reliably overrides
--- Camera.CFrame.
-RunService:BindToRenderStep("AirHubUI_Render", Enum.RenderPriority.Last.Value - 1, function()
-	render()
-end)
-
---// Aimbot hotkey (hold mode: used when "Toggle" is OFF; Toggle ON = auto aim)
-
-connect(UserInputService.InputBegan, function(input, gameProcessed)
-	if gameProcessed then
-		return
-	end
-	if State["aimbot.toggle"] then
-		return
-	end
-	if hotkeyMatches(input) then
-		aimRunning = true
-	end
-end)
-
-connect(UserInputService.InputEnded, function(input)
-	if State["aimbot.toggle"] then
-		return
-	end
-	if hotkeyMatches(input) then
-		aimRunning = false
-		cancelLock()
-	end
-end)
-
---// Functions tab actions
+--// Functions tab actions (UI only)
 
 Actions.reset = function()
 	closePopup()
-	aimRunning = false
-	cancelLock()
-	resetWallbang()
+	activeSlider = nil
 	for id, def in pairs(Defaults) do
 		local setter = Setters[id]
 		if setter then
@@ -3989,20 +2430,32 @@ Actions.reset = function()
 			State[id] = def
 		end
 	end
-	onMouseCursorToggle(State["crosshair.mouseCursor"])
-	if visible then
-		forceCursorVisible()
-	end
-	if scheduleSave then
-		scheduleSave()
-	end
+	scheduleSave()
 end
 
 Actions.restart = function()
-	aimRunning = false
-	cancelLock()
-	resetWallbang()
-	resetVisuals()
+	closePopup()
+	activeSlider = nil
+	for id, def in pairs(Defaults) do
+		local setter = Setters[id]
+		if setter then
+			setter(def)
+		else
+			State[id] = def
+		end
+	end
+	selectTab(MENU[1].id)
+	scheduleSave()
+end
+
+Actions.hide = function()
+	setVisible(false)
+end
+
+Actions.copy = function()
+	if type(setclipboard) == "function" then
+		pcall(setclipboard, "https://github.com/sahabartosh07-cpu/AirHubMenu")
+	end
 end
 
 Actions.exit = function()
@@ -4011,50 +2464,16 @@ Actions.exit = function()
 	end
 end
 
-Actions.copy = function()
-	local url = "https://github.com/sahabartosh07-cpu/AirHubMenu"
-	if type(setclipboard) == "function" then
-		pcall(setclipboard, url)
-	end
-end
-
---// Slider dragging
+--// Input: slider dragging, window dragging, scaling
 
 connect(UserInputService.InputChanged, function(input)
 	if activeSlider and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 		activeSlider.update(input.Position.X)
+		if activeSlider then
+			scheduleSave()
+		end
 	end
-end)
-
-connect(UserInputService.InputEnded, function(input)
-	if activeSlider and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
-		activeSlider = nil
-	end
-end)
-
---// Window dragging
-
-local dragging = false
-local dragStart = Vector2.zero
-local dragStartCenter = Vector2.zero
-
-topbar.InputBegan:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		closePopup()
-		local absPos, absSize = root.AbsolutePosition, root.AbsoluteSize
-		local center = Vector2.new(absPos.X + absSize.X * 0.5, absPos.Y + absSize.Y * 0.5)
-		root.Position = UDim2.fromOffset(center.X, center.Y)
-		dragStart = Vector2.new(input.Position.X, input.Position.Y)
-		dragStartCenter = center
-		dragging = true
-	end
-end)
-
-connect(UserInputService.InputChanged, function(input)
-	if not dragging then
-		return
-	end
-	if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 		local dx = input.Position.X - dragStart.X
 		local dy = input.Position.Y - dragStart.Y
 		local absSize = root.AbsoluteSize
@@ -4077,12 +2496,28 @@ connect(UserInputService.InputChanged, function(input)
 end)
 
 connect(UserInputService.InputEnded, function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+	if activeSlider and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
+		activeSlider = nil
+	end
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) then
 		dragging = false
 	end
 end)
 
---// Responsive scale
+header.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		if input.Target and input.Target:IsA("GuiButton") then
+			return
+		end
+		closePopup()
+		local absPos, absSize = root.AbsolutePosition, root.AbsoluteSize
+		local center = Vector2.new(absPos.X + absSize.X * 0.5, absPos.Y + absSize.Y * 0.5)
+		root.Position = UDim2.fromOffset(center.X, center.Y)
+		dragStart = Vector2.new(input.Position.X, input.Position.Y)
+		dragStartCenter = center
+		dragging = true
+	end
+end)
 
 local function updateScale()
 	local vp = gui.AbsoluteSize
@@ -4099,70 +2534,1670 @@ connect(gui:GetPropertyChangedSignal("AbsoluteSize"), function()
 	closePopup()
 end)
 
---// Show / hide
-
-function setVisible(v)
-	visible = v and true or false
-	root.Visible = visible
-	blur.Enabled = visible
-	if visible then
-		saveMouseState()
-		forceCursorVisible()
-	else
-		closePopup()
-		activeSlider = nil
-		restoreMouseState()
-	end
-end
-
--- Keep the cursor visible/unlocked while the menu is open even if the game
--- locks or hides it every frame (e.g. first-person camera / shift-lock).
-RunService:BindToRenderStep("AirHubUI_Cursor", Enum.RenderPriority.Last.Value, function()
-	if visible then
-		forceCursorVisible()
-	end
-end)
-
--- Sync the "Mouse Cursor" toggle with the current cursor state (unless a saved
--- config was loaded), then remember the game's mouse state and show the cursor
--- (menu starts open).
-do
-	if not configLoaded or State["crosshair.mouseCursor"] == nil then
-		local initialCursor = UserInputService.MouseIconEnabled
-		State["crosshair.mouseCursor"] = initialCursor
-		if Setters["crosshair.mouseCursor"] then
-			Setters["crosshair.mouseCursor"](initialCursor)
-		end
-	end
-end
-saveMouseState()
-savedMouseIcon = State["crosshair.mouseCursor"] == true
-forceCursorVisible()
+--// PageUp menu toggle
 
 connect(UserInputService.InputBegan, function(input, gameProcessed)
 	if gameProcessed then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.RightShift then
+	if input.KeyCode == Enum.KeyCode.PageUp then
+		if UserInputService:GetFocusedTextBox() then
+			return
+		end
 		setVisible(not visible)
 	end
 end)
 
+--// Cursor keeper (menu usability only)
+
+RunService:BindToRenderStep("SannyProject_Cursor", Enum.RenderPriority.Last.Value, function()
+	if visible and forceCursor then
+		if not UserInputService.MouseIconEnabled then
+			UserInputService.MouseIconEnabled = true
+		end
+		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end
+	end
+end)
+
+--// Initial state
+
+setVisible(true)
+
+--// Blox Fruits Farm logic (flight, fast attack, auto quest, ultima)
+
+local HIT_DATA = "4676ac1a"
+
+local farmState = {
+	questPhase = "idle",
+	questKey = nil,
+	questAt = 0,
+	lastStart = 0,
+	lastAbandon = 0,
+	travelAt = 0,
+	flyTween = nil,
+	flyGoal = nil,
+	flyEndAt = 0,
+	chestCollected = {},
+	chestTarget = nil,
+	fruitTries = {},
+	fruitSkip = {},
+	fruitFirstSeen = {},
+	fruitTarget = nil,
+	fruitAttemptAt = 0,
+	statusFruitText = "Auto Fruit is OFF",
+	manualActive = false,
+	manualGoal = nil,
+	hitId = nil,
+	combo = 0,
+	hitCaptureInstalled = false,
+	noFruits = false,
+	auraNext = 0,
+	auraPullNext = 0,
+	ultimaWasOn = false,
+	ultimaTarget = nil,
+	ultimaAnchor = nil,
+	ultimaQuestKey = nil,
+	lastWarn = 0,
+	lastStatus = 0,
+	sirenToken = 0,
+	blissToken = 0,
+	noclipOn = false,
+	noclipChar = nil,
+	noclipSaved = {},
+	combatResolveAt = 0,
+	statusQuest = "none",
+	statusMobs = 0,
+	statusTarget = "none",
+	statusFruits = 0,
+	statusChests = 0,
+	statusAura = 0,
+	statusPhase = "idle",
+}
+
+local combatFramework = nil
+local combatController = nil
+local netAttack = nil
+local netHit = nil
+
+local function farmWarn(err)
+	local now = os.clock()
+	if now - farmState.lastWarn > 5 then
+		farmState.lastWarn = now
+		warn("[SannyFarm] " .. tostring(err))
+	end
+end
+
+local function getCharacter()
+	local char = LocalPlayer.Character
+	if not char then
+		return nil, nil, nil
+	end
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hrp or not hum or hum.Health <= 0 then
+		return nil, nil, nil
+	end
+	return char, hrp, hum
+end
+
+local function cancelFly()
+	if farmState.flyTween then
+		pcall(function()
+			farmState.flyTween:Cancel()
+		end)
+		farmState.flyTween = nil
+	end
+	farmState.flyGoal = nil
+	farmState.flyEndAt = 0
+end
+
+local function flyTo(pos, speed)
+	local _, hrp = getCharacter()
+	if not hrp then
+		cancelFly()
+		return false
+	end
+	local dist = (hrp.Position - pos).Magnitude
+	if dist <= 3 then
+		cancelFly()
+		return true
+	end
+	if farmState.flyTween then
+		if farmState.flyGoal and (farmState.flyGoal - pos).Magnitude <= 5 then
+			return false
+		end
+		cancelFly()
+	end
+	speed = math.clamp(tonumber(speed) or 150, 50, 10000)
+	local duration = math.clamp(dist / speed, 0.08, 60)
+	local ok, tween = pcall(function()
+		return TweenService:Create(hrp, TweenInfo.new(duration, Enum.EasingStyle.Linear), { CFrame = CFrame.new(pos) })
+	end)
+	if not ok or not tween then
+		return false
+	end
+	farmState.flyTween = tween
+	farmState.flyGoal = pos
+	farmState.flyEndAt = os.clock() + duration
+	tween.Completed:Connect(function()
+		if farmState.flyTween == tween then
+			farmState.flyTween = nil
+			farmState.flyGoal = nil
+		end
+	end)
+	tween:Play()
+	return false
+end
+
+local function travelTo(pos, speed, arriveDist)
+	local _, hrp = getCharacter()
+	if not hrp then
+		cancelFly()
+		return false
+	end
+	local d = (hrp.Position - pos).Magnitude
+	if d <= (arriveDist or 5) then
+		cancelFly()
+		return true
+	end
+	flyTo(pos, speed)
+	return false
+end
+
+local function setNoclip(on)
+	local char = LocalPlayer.Character
+	if not char then
+		farmState.noclipOn = false
+		return
+	end
+	if farmState.noclipChar ~= char then
+		farmState.noclipChar = char
+		farmState.noclipSaved = {}
+	end
+	for _, part in ipairs(char:GetDescendants()) do
+		if part:IsA("BasePart") then
+			if on then
+				if farmState.noclipSaved[part] == nil then
+					farmState.noclipSaved[part] = part.CanCollide
+				end
+				if part.CanCollide then
+					part.CanCollide = false
+				end
+			else
+				local saved = farmState.noclipSaved[part]
+				if saved ~= nil then
+					part.CanCollide = saved
+					farmState.noclipSaved[part] = nil
+				end
+			end
+		end
+	end
+	farmState.noclipOn = on
+end
+
+local function updateNoclip()
+	local anyActive = farmState.manualActive
+		or State["farm.ultima"] == true
+		or State["farm.autoTp"] == true
+		or State["farm.autoQuest"] == true
+		or State["farm.autoChest"] == true
+		or State["farm.autoFruit"] == true
+		or State["farm.killAura"] == true
+	local want = State["farm.noclip"] == true and (anyActive or farmState.flyTween ~= nil)
+	if want then
+		setNoclip(true)
+	elseif farmState.noclipOn then
+		setNoclip(false)
+	end
+end
+
+local function touchPart(part)
+	local _, hrp = getCharacter()
+	if not hrp or not part then
+		return
+	end
+	if type(firetouchinterest) == "function" then
+		pcall(function()
+			firetouchinterest(hrp, part, 0)
+			firetouchinterest(hrp, part, 1)
+		end)
+	end
+end
+
+local function setNoFruitsAlert(active)
+	active = active == true
+	if farmState.noFruits == active then
+		return
+	end
+	farmState.noFruits = active
+	if noFruitsBanner then
+		noFruitsBanner.Visible = active
+	end
+	farmState.sirenToken = farmState.sirenToken + 1
+	local token = farmState.sirenToken
+	if active then
+		if sirenSound then
+			local raw = tostring(State["farm.sirenId"] or "")
+			local id = string.match(raw, "%d+") or "1555732147"
+			sirenSound.SoundId = "rbxassetid://" .. id
+			sirenSound.Volume = tonumber(State["farm.sirenVolume"]) or 2
+			sirenSound.TimePosition = 0
+			local ok = pcall(function()
+				sirenSound:Play()
+			end)
+			if ok then
+				task.delay(1, function()
+					if token == farmState.sirenToken and sirenSound then
+						pcall(function()
+							sirenSound:Stop()
+						end)
+					end
+				end)
+			end
+		end
+	else
+		if sirenSound then
+			pcall(function()
+				sirenSound:Stop()
+			end)
+		end
+	end
+end
+
+local function stopBliss()
+	farmState.blissToken = farmState.blissToken + 1
+	if blissSound then
+		pcall(function()
+			blissSound:Stop()
+		end)
+	end
+end
+
+local function playBliss()
+	if not blissSound then
+		return
+	end
+	farmState.blissToken = farmState.blissToken + 1
+	local token = farmState.blissToken
+	local raw = tostring(State["farm.blissId"] or "")
+	local id = string.match(raw, "%d+") or "135106210449794"
+	blissSound.SoundId = "rbxassetid://" .. id
+	blissSound.Volume = tonumber(State["farm.blissVolume"]) or 2
+	blissSound.TimePosition = 0
+	pcall(function()
+		blissSound:Play()
+	end)
+	task.delay(3, function()
+		if token == farmState.blissToken and blissSound then
+			pcall(function()
+				blissSound:Stop()
+			end)
+		end
+	end)
+end
+
+local function getCommF()
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	return remotes and remotes:FindFirstChild("CommF_")
+end
+
+local function getLevel()
+	local ok, level = pcall(function()
+		local data = LocalPlayer:FindFirstChild("Data")
+		local lv = data and data:FindFirstChild("Level")
+		if lv then
+			return tonumber(lv.Value) or 1
+		end
+		local stats = LocalPlayer:FindFirstChild("leaderstats")
+		local lv2 = stats and stats:FindFirstChild("Level")
+		if lv2 then
+			return tonumber(lv2.Value) or 1
+		end
+		return 1
+	end)
+	return (ok and level) or 1
+end
+
+local function getCurrentSea()
+	local placeId = game.PlaceId
+	if placeId == 2753915549 or placeId == 85211729168715 then
+		return 1
+	elseif placeId == 4442272183 or placeId == 79091703265657 then
+		return 2
+	elseif placeId == 7449423635 or placeId == 100117331123089 then
+		return 3
+	end
+	local level = getLevel()
+	if level >= 1500 then
+		return 3
+	elseif level >= 700 then
+		return 2
+	end
+	return 1
+end
+
+local function getMainGui()
+	local ok, main = pcall(function()
+		return LocalPlayer.PlayerGui:FindFirstChild("Main")
+	end)
+	return ok and main or nil
+end
+
+local function findQuestFrame()
+	local main = getMainGui()
+	if not main then
+		return nil
+	end
+	local direct = main:FindFirstChild("Quest")
+	if direct and (direct:IsA("GuiObject") or direct:IsA("ScreenGui")) then
+		return direct
+	end
+	for _, d in ipairs(main:GetDescendants()) do
+		if d.Name == "Quest" and d:IsA("GuiObject") then
+			return d
+		end
+	end
+	return nil
+end
+
+local function isQuestVisible()
+	local quest = findQuestFrame()
+	if not quest then
+		return false
+	end
+	local ok, vis = pcall(function()
+		return quest.Visible == true
+	end)
+	return ok and vis == true
+end
+
+local function getQuestTexts()
+	local texts = {}
+	local quest = findQuestFrame()
+	if not quest then
+		return texts
+	end
+	pcall(function()
+		for _, d in ipairs(quest:GetDescendants()) do
+			if (d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox")) and type(d.Text) == "string" and d.Text ~= "" then
+				texts[#texts + 1] = d.Text
+			end
+		end
+	end)
+	return texts
+end
+
+local function getQuestTitleText()
+	local quest = findQuestFrame()
+	if not quest then
+		return nil
+	end
+	local container = quest:FindFirstChild("Container")
+	local questTitle = container and container:FindFirstChild("QuestTitle")
+	local title = questTitle and questTitle:FindFirstChild("Title")
+	if title and type(title.Text) == "string" and title.Text ~= "" then
+		return title.Text
+	end
+	for _, text in ipairs(getQuestTexts()) do
+		local lower = string.lower(text)
+		if string.find(lower, "defeat", 1, true) or string.find(lower, "slay", 1, true) or string.find(lower, "hunt", 1, true) or string.find(lower, "kill", 1, true) then
+			return text
+		end
+	end
+	return nil
+end
+
+local function matchQuestInText(text)
+	if type(text) ~= "string" or text == "" then
+		return nil
+	end
+	local lower = string.lower(text)
+	local best, bestLen = nil, 0
+	for _, q in ipairs(QUESTS) do
+		local mobLower = string.lower(q.mob)
+		if string.find(lower, mobLower, 1, true) and #q.mob > bestLen then
+			best, bestLen = q, #q.mob
+		end
+	end
+	return best
+end
+
+local function detectActiveQuest()
+	if not isQuestVisible() then
+		return nil
+	end
+	local title = getQuestTitleText()
+	local matched = matchQuestInText(title)
+	if matched then
+		return matched
+	end
+	for _, text in ipairs(getQuestTexts()) do
+		local q = matchQuestInText(text)
+		if q then
+			return q
+		end
+	end
+	return nil
+end
+
+local function getDesiredQuest()
+	local mode = State["farm.questMode"] or "Auto (Best for Level)"
+	if mode == "Current Quest" then
+		local active = detectActiveQuest()
+		if active then
+			return active
+		end
+	elseif mode == "Manual" then
+		local label = State["farm.manualQuest"]
+		for _, q in ipairs(QUESTS) do
+			if q.label == label then
+				return q
+			end
+		end
+	end
+	local sea = getCurrentSea()
+	local level = getLevel()
+	local best = nil
+	for _, q in ipairs(QUESTS) do
+		if q.sea == sea and q.level <= level then
+			if not best or q.level >= best.level then
+				best = q
+			end
+		end
+	end
+	if not best then
+		for _, q in ipairs(QUESTS) do
+			if q.sea == sea then
+				best = q
+				break
+			end
+		end
+	end
+	return best or QUESTS[1]
+end
+
+local function getAliveQuestMobs(mobName)
+	local list = {}
+	local enemies = workspace:FindFirstChild("Enemies")
+	if not enemies or not mobName then
+		return list
+	end
+	local lower = string.lower(mobName)
+	for _, model in ipairs(enemies:GetChildren()) do
+		if model:IsA("Model") and string.lower(model.Name) == lower then
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			local part = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+			if hum and hum.Health > 0 and part and part:IsA("BasePart") then
+				list[#list + 1] = model
+			end
+		end
+	end
+	return list
+end
+
+local function getMobSpawn(mobName)
+	local origin = workspace:FindFirstChild("_WorldOrigin")
+	local spawns = origin and origin:FindFirstChild("EnemySpawns")
+	if not spawns or not mobName then
+		return nil
+	end
+	local lower = string.lower(mobName)
+	for _, sp in ipairs(spawns:GetChildren()) do
+		if sp:IsA("BasePart") then
+			local name = string.lower(sp.Name)
+			if name == lower or string.find(name, lower, 1, true) then
+				return sp
+			end
+		end
+	end
+	return nil
+end
+
+local function handleAutoQuest(now, hrp)
+	local desired = getDesiredQuest()
+	if not desired then
+		return false
+	end
+	local active = detectActiveQuest()
+	if active and active.label == desired.label then
+		farmState.questPhase = "idle"
+		farmState.questKey = nil
+		farmState.statusQuest = active.label
+		return false
+	end
+	if active and active.label ~= desired.label then
+		if now - farmState.lastAbandon < 1.5 then
+			return false
+		end
+		local commF = getCommF()
+		if commF then
+			farmState.lastAbandon = now
+			farmState.statusPhase = "abandoning old quest"
+			pcall(function()
+				commF:InvokeServer("AbandonQuest")
+			end)
+			return true
+		end
+		return false
+	end
+
+	local key = desired.id .. "#" .. tostring(desired.tier)
+	if farmState.questKey ~= key then
+		farmState.questKey = key
+		farmState.questPhase = "fly"
+		farmState.questAt = 0
+	end
+	if farmState.questPhase == "idle" then
+		if now - farmState.lastStart < 2 then
+			return false
+		end
+		farmState.questPhase = "fly"
+	end
+	local speed = tonumber(State["farm.flySpeed"]) or 150
+	if farmState.questPhase == "fly" then
+		local goal = Vector3.new(desired.x, desired.y + 3, desired.z)
+		local arrived = travelTo(goal, speed, 8)
+		farmState.statusPhase = "flying to quest NPC"
+		farmState.statusTarget = desired.mob .. " NPC"
+		if arrived then
+			farmState.questPhase = "invoke"
+			farmState.questAt = now + 0.2
+		end
+		return true
+	elseif farmState.questPhase == "invoke" then
+		if now < farmState.questAt then
+			return true
+		end
+		if now - farmState.lastStart < 2 then
+			return true
+		end
+		local commF = getCommF()
+		if commF then
+			farmState.lastStart = now
+			farmState.statusPhase = "starting quest " .. desired.label
+			pcall(function()
+				commF:InvokeServer("StartQuest", desired.id, desired.tier)
+			end)
+		end
+		farmState.questPhase = "idle"
+		farmState.questAt = 0
+		return true
+	end
+	return false
+end
+
+local function getFruitPart(inst)
+	if not inst or not inst.Parent then
+		return nil
+	end
+	local handle = inst:FindFirstChild("Handle")
+	if handle and handle:IsA("BasePart") then
+		return handle
+	end
+	if inst:IsA("Model") then
+		local primary = inst.PrimaryPart
+		if primary and primary:IsA("BasePart") then
+			return primary
+		end
+		local part = inst:FindFirstChildWhichIsA("BasePart", true)
+		if part then
+			return part
+		end
+	end
+	return nil
+end
+
+local function isFruitInst(inst)
+	if not inst:IsA("Tool") then
+		return false
+	end
+	if not (string.find(inst.Name, "Fruit", 1, true) or inst:FindFirstChild("Fruit")) then
+		return false
+	end
+	local handle = inst:FindFirstChild("Handle")
+	return handle ~= nil and handle:IsA("BasePart")
+end
+
+local function formatAge(seconds)
+	seconds = math.max(0, math.floor((tonumber(seconds) or 0) + 0.5))
+	if seconds < 60 then
+		return tostring(seconds) .. "s ago"
+	end
+	return string.format("%dm %ds ago", math.floor(seconds / 60), seconds % 60)
+end
+
+local function getGroundFruits()
+	local list = {}
+	local function scan(parent)
+		if not parent then
+			return
+		end
+		for _, inst in ipairs(parent:GetChildren()) do
+			if isFruitInst(inst) then
+				local part = getFruitPart(inst)
+				if part and part.Parent then
+					list[#list + 1] = { inst = inst, part = part }
+				end
+			end
+		end
+	end
+	scan(workspace)
+	for _, folderName in ipairs({ "Fruits", "Fruit", "FruitSpawns" }) do
+		local folder = workspace:FindFirstChild(folderName)
+		if folder and folder ~= workspace then
+			scan(folder)
+		end
+	end
+	return list
+end
+
+local function handleAutoFruit(now, hrp)
+	local fruits = getGroundFruits()
+	farmState.statusFruits = #fruits
+	for inst in pairs(farmState.fruitTries) do
+		if not inst.Parent then
+			farmState.fruitTries[inst] = nil
+			farmState.fruitSkip[inst] = nil
+		end
+	end
+	for inst in pairs(farmState.fruitFirstSeen) do
+		if not inst.Parent then
+			farmState.fruitFirstSeen[inst] = nil
+		end
+	end
+	local newestAge = nil
+	for _, f in ipairs(fruits) do
+		if not farmState.fruitFirstSeen[f.inst] then
+			farmState.fruitFirstSeen[f.inst] = now
+		end
+		local age = now - farmState.fruitFirstSeen[f.inst]
+		if not newestAge or age < newestAge then
+			newestAge = age
+		end
+	end
+	if #fruits == 0 then
+		farmState.fruitTarget = nil
+		farmState.statusFruitText = "Ground fruits: 0  //  NO FRUITS"
+		setNoFruitsAlert(true)
+		return false
+	end
+	setNoFruitsAlert(false)
+
+	local target = farmState.fruitTarget
+	local valid = false
+	if target then
+		for _, f in ipairs(fruits) do
+			if f.inst == target.inst then
+				target = f
+				valid = true
+				break
+			end
+		end
+	end
+	if not valid then
+		target = nil
+		local bestD = math.huge
+		for _, f in ipairs(fruits) do
+			local skipUntil = farmState.fruitSkip[f.inst]
+			if not (skipUntil and now < skipUntil) then
+				local d = (f.part.Position - hrp.Position).Magnitude
+				if d < bestD then
+					bestD = d
+					target = f
+				end
+			end
+		end
+		farmState.fruitTarget = target
+	end
+	local targetText = "none"
+	if target then
+		local targetAge = now - (farmState.fruitFirstSeen[target.inst] or now)
+		targetText = tostring(target.inst.Name) .. " (" .. formatAge(targetAge) .. ")"
+	end
+	farmState.statusFruitText = string.format("Ground fruits: %d  //  Newest: %s  //  Target: %s", #fruits, formatAge(newestAge or 0), targetText)
+	if not target then
+		return false
+	end
+	if now < farmState.fruitAttemptAt then
+		return true
+	end
+	local delay = math.clamp(tonumber(State["farm.fruitDelay"]) or 150, 50, 2000) / 1000
+	local speed = tonumber(State["farm.flySpeed"]) or 150
+	local goal = target.part.Position + Vector3.new(0, 3, 0)
+	local arrived = travelTo(goal, speed, 6)
+	farmState.statusTarget = tostring(target.inst.Name) .. (arrived and " (arrived)" or " (flying)")
+	if arrived then
+		touchPart(target.part)
+		local tries = (farmState.fruitTries[target.inst] or 0) + 1
+		farmState.fruitTries[target.inst] = tries
+		if tries >= 4 then
+			pcall(function()
+				target.part.CFrame = hrp.CFrame
+			end)
+		end
+		if tries > 15 then
+			farmState.fruitSkip[target.inst] = now + 15
+			farmState.fruitTarget = nil
+		end
+		farmState.fruitAttemptAt = now + delay
+	end
+	return true
+end
+
+local function isChestName(name)
+	if type(name) ~= "string" then
+		return false
+	end
+	return name:match("^Chest%d*$") ~= nil
+		or name:match("Chest$") ~= nil
+		or name == "SilverChest"
+		or name == "GoldChest"
+		or name == "LegendaryChest"
+end
+
+local function getInstPos(inst, part)
+	if inst and inst:IsA("Model") then
+		local ok, pivot = pcall(function()
+			return inst:GetPivot()
+		end)
+		if ok and pivot then
+			return pivot.Position
+		end
+	end
+	return part and part.Position or Vector3.zero
+end
+
+local function getChestTargets()
+	local list = {}
+	local seen = {}
+	local function addInst(inst)
+		if not inst or seen[inst] then
+			return
+		end
+		seen[inst] = true
+		if inst:GetAttribute("IsDisabled") == true then
+			return
+		end
+		local part = nil
+		if inst:IsA("BasePart") then
+			if inst.Transparency < 1 then
+				part = inst
+			end
+		elseif inst:IsA("Model") then
+			part = inst.PrimaryPart or inst:FindFirstChild("Handle") or inst:FindFirstChildWhichIsA("BasePart", true)
+			if part and not part:IsA("BasePart") then
+				part = nil
+			end
+		end
+		if part and part.Parent then
+			list[#list + 1] = { inst = inst, part = part, pos = getInstPos(inst, part) }
+		end
+	end
+	local function scan(parent)
+		if not parent then
+			return
+		end
+		for _, inst in ipairs(parent:GetChildren()) do
+			if (inst:IsA("BasePart") or inst:IsA("Model")) and isChestName(inst.Name) then
+				addInst(inst)
+			end
+		end
+	end
+	scan(workspace)
+	for _, folderName in ipairs({ "Chests", "ChestModels" }) do
+		local folder = workspace:FindFirstChild(folderName)
+		if folder then
+			scan(folder)
+		end
+	end
+	pcall(function()
+		for _, inst in ipairs(CollectionService:GetTagged("_ChestTagged")) do
+			if inst:IsA("BasePart") or inst:IsA("Model") then
+				addInst(inst)
+			end
+		end
+	end)
+	return list
+end
+
+local function handleAutoChest(now, hrp)
+	local chests = getChestTargets()
+	farmState.statusChests = #chests
+	for inst, t in pairs(farmState.chestCollected) do
+		if not inst.Parent or now - t > 20 then
+			farmState.chestCollected[inst] = nil
+		end
+	end
+	local target = farmState.chestTarget
+	local valid = false
+	if target then
+		for _, c in ipairs(chests) do
+			if c.inst == target.inst and not farmState.chestCollected[c.inst] then
+				target = c
+				valid = true
+				break
+			end
+		end
+	end
+	if not valid then
+		target = nil
+		local bestD = math.huge
+		for _, c in ipairs(chests) do
+			if not farmState.chestCollected[c.inst] then
+				local d = (c.pos - hrp.Position).Magnitude
+				if d < bestD then
+					bestD = d
+					target = c
+				end
+			end
+		end
+		farmState.chestTarget = target
+	end
+	if not target then
+		return false
+	end
+	if now < farmState.travelAt then
+		return true
+	end
+	local delay = math.clamp(tonumber(State["farm.chestDelay"]) or 250, 50, 2000) / 1000
+	local speed = tonumber(State["farm.flySpeed"]) or 150
+	local goal = target.pos + Vector3.new(0, 3, 0)
+	local arrived = travelTo(goal, speed, 6)
+	farmState.statusTarget = "Chest " .. (arrived and "(arrived)" or "(flying)")
+	if arrived then
+		touchPart(target.part)
+		farmState.chestCollected[target.inst] = now
+		farmState.chestTarget = nil
+		farmState.travelAt = now + delay
+	end
+	return true
+end
+
+local function handleAutoTp(now, hrp)
+	local active = detectActiveQuest() or getDesiredQuest()
+	if not active then
+		farmState.statusTarget = "none"
+		return false
+	end
+	farmState.statusQuest = active.label
+	local mobs = getAliveQuestMobs(active.mob)
+	farmState.statusMobs = #mobs
+	local speed = tonumber(State["farm.flySpeed"]) or 150
+	if #mobs == 0 then
+		local spawn = getMobSpawn(active.mob)
+		if spawn then
+			local goal = spawn.Position + Vector3.new(0, 8, 0)
+			travelTo(goal, speed, 8)
+			farmState.statusTarget = "Spawn: " .. active.mob
+		else
+			farmState.statusTarget = "Waiting for " .. active.mob
+		end
+		return true
+	end
+	local target = farmState.tpTarget
+	local valid = false
+	if target and target.Parent then
+		local hum = target:FindFirstChildOfClass("Humanoid")
+		local part = target:FindFirstChild("HumanoidRootPart")
+		if hum and hum.Health > 0 and part then
+			valid = true
+		end
+	end
+	if not valid then
+		local best, bestD = nil, math.huge
+		for _, model in ipairs(mobs) do
+			local part = model:FindFirstChild("HumanoidRootPart")
+			if part then
+				local d = (part.Position - hrp.Position).Magnitude
+				if d < bestD then
+					best, bestD = model, d
+				end
+			end
+		end
+		target = best
+		farmState.tpTarget = target
+	end
+	if not target then
+		return false
+	end
+	local part = target:FindFirstChild("HumanoidRootPart")
+	if part then
+		local goal = part.Position + Vector3.new(0, 5, 0)
+		local arrived = travelTo(goal, speed, 8)
+		farmState.statusTarget = target.Name .. (arrived and " (arrived)" or " (flying)")
+		return true
+	end
+	return false
+end
+
+local function getEnemiesInRadius(center, radius)
+	local list = {}
+	local enemies = workspace:FindFirstChild("Enemies")
+	if not enemies then
+		return list
+	end
+	for _, model in ipairs(enemies:GetChildren()) do
+		if model:IsA("Model") then
+			local hum = model:FindFirstChildOfClass("Humanoid")
+			local part = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+			if hum and hum.Health > 0 and part and part:IsA("BasePart") then
+				if (part.Position - center).Magnitude <= radius then
+					local head = model:FindFirstChild("Head") or part
+					list[#list + 1] = { model = model, hum = hum, part = part, head = head, isPlayer = false }
+				end
+			end
+		end
+	end
+	return list
+end
+
+local function getAuraTargets(hrp, radius)
+	local targets = getEnemiesInRadius(hrp.Position, radius)
+	if State["farm.auraPlayers"] == true then
+		for _, player in ipairs(Players:GetPlayers()) do
+			if player ~= LocalPlayer and player.Character then
+				local model = player.Character
+				local hum = model:FindFirstChildOfClass("Humanoid")
+				local part = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+				if hum and hum.Health > 0 and part and part:IsA("BasePart") and (part.Position - hrp.Position).Magnitude <= radius then
+					local head = model:FindFirstChild("Head") or part
+					targets[#targets + 1] = { model = model, hum = hum, part = part, head = head, isPlayer = true }
+				end
+			end
+		end
+	end
+	return targets
+end
+
+local function pullMobsToAnchor(anchor, targets)
+	local count = 0
+	for _, t in ipairs(targets) do
+		if count >= 150 then
+			break
+		end
+		if not t.isPlayer then
+			count = count + 1
+			local angle = count * 2.399963
+			local ring = 4 + (count % 4) * 1.5
+			local pos = anchor + Vector3.new(math.cos(angle) * ring, 1, math.sin(angle) * ring)
+			pcall(function()
+				t.part.CFrame = CFrame.new(pos, anchor)
+				t.part.AssemblyLinearVelocity = Vector3.zero
+			end)
+		end
+	end
+end
+
+local hitCaptureOld = nil
+
+local function installHitCapture()
+	if farmState.hitCaptureInstalled or not netHit then
+		return
+	end
+	if not (hookmetamethod and getnamecallmethod and checkcaller and newcclosure) then
+		return
+	end
+	farmState.hitCaptureInstalled = true
+	local ok = pcall(function()
+		hitCaptureOld = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
+			if not checkcaller() and getnamecallmethod() == "FireServer" and self == netHit then
+				local a = table.pack(...)
+				if a[4] ~= nil then
+					farmState.hitId = a[4]
+				elseif a.n == 1 and type(a[1]) == "string" then
+					farmState.hitId = a[1]
+				end
+			end
+			return hitCaptureOld(self, ...)
+		end))
+	end)
+	if not ok then
+		farmState.hitCaptureInstalled = false
+	end
+end
+
+local function resolveCombat()
+	if not combatFramework then
+		local ps = LocalPlayer:FindFirstChild("PlayerScripts")
+		local cf = ps and ps:FindFirstChild("CombatFramework")
+		if not cf then
+			cf = ReplicatedStorage:FindFirstChild("CombatFramework")
+		end
+		if cf then
+			local ok, mod = pcall(require, cf)
+			if ok and type(mod) == "table" then
+				combatFramework = mod
+			end
+		end
+	end
+	if combatFramework and not combatController then
+		pcall(function()
+			combatController = combatFramework.activeController
+		end)
+		if not combatController and type(debug) == "table" and type(debug.getupvalues) == "function" then
+			pcall(function()
+				for _, v in pairs(debug.getupvalues(combatFramework)) do
+					if type(v) == "table" and rawget(v, "activeController") then
+						combatController = v.activeController
+						break
+					end
+				end
+			end)
+		end
+	end
+	if not netAttack or not netHit then
+		local modules = ReplicatedStorage:FindFirstChild("Modules")
+		local net = modules and modules:FindFirstChild("Net")
+		if not net then
+			net = ReplicatedStorage:FindFirstChild("Net")
+		end
+		if net then
+			netAttack = net:FindFirstChild("RE/RegisterAttack") or netAttack
+			netHit = net:FindFirstChild("RE/RegisterHit") or netHit
+		end
+	end
+	if netHit and not farmState.hitCaptureInstalled then
+		pcall(installHitCapture)
+	end
+end
+
+local function ensureCombat()
+	if (not combatFramework or not combatController or not netAttack or not netHit or not farmState.hitId) and os.clock() >= farmState.combatResolveAt then
+		farmState.combatResolveAt = os.clock() + 1
+		pcall(resolveCombat)
+	end
+end
+
+local function getAuraWeapon(char)
+	local current = char:FindFirstChildOfClass("Tool")
+	if current then
+		local tip = current.ToolTip
+		if tip == "Melee" or tip == "Sword" then
+			return current
+		end
+	end
+	local backpack = LocalPlayer:FindFirstChild("Backpack")
+	local best = nil
+	local fallback = nil
+	if backpack then
+		for _, tool in ipairs(backpack:GetChildren()) do
+			if tool:IsA("Tool") then
+				local tip = tool.ToolTip
+				if tip == "Melee" or tip == "Sword" then
+					best = tool
+					break
+				elseif not fallback and tip ~= "Blox Fruit" and tip ~= "Gun" then
+					fallback = tool
+				end
+			end
+		end
+	end
+	local chosen = best or fallback
+	if chosen then
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			pcall(function()
+				hum:EquipTool(chosen)
+			end)
+		end
+		return chosen
+	end
+	return current
+end
+
+local function performFastAttack(char, targets, radius)
+	if not char or not targets or #targets == 0 then
+		return
+	end
+	local tool = getAuraWeapon(char)
+	if combatController then
+		pcall(function()
+			combatController.attacking = false
+			combatController.blocking = false
+			combatController.timeToNextAttack = 0
+			combatController.timeToNextBlock = 0
+			combatController.increment = 3
+			combatController.hitboxMagnitude = math.max(tonumber(radius) or 60, 60)
+		end)
+	end
+	if netAttack and netHit then
+		local hitId = farmState.hitId
+		local canCapture = hookmetamethod and getnamecallmethod and checkcaller and newcclosure
+		if not hitId and not canCapture then
+			hitId = HIT_DATA
+		end
+		if hitId then
+			farmState.combo = (farmState.combo % 4) + 1
+			local combo = farmState.combo
+			pcall(function()
+				netAttack:FireServer(0.4, combo)
+			end)
+			local chunkSize = 50
+			for i = 1, #targets, chunkSize do
+				local hits = {}
+				local primaryPart = nil
+				for j = i, math.min(i + chunkSize - 1, #targets) do
+					local t = targets[j]
+					local part = t.head or t.part
+					if part and part.Parent then
+						if not primaryPart then
+							primaryPart = part
+						end
+						hits[#hits + 1] = { t.model, part }
+					end
+				end
+				if primaryPart and #hits > 0 then
+					pcall(function()
+						netHit:FireServer(primaryPart, hits, nil, hitId)
+					end)
+				end
+			end
+		end
+	end
+	if tool then
+		pcall(function()
+			tool:Activate()
+		end)
+	end
+	if VirtualUser then
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton1(Vector2.new(1280, 672))
+		end)
+	end
+	if type(mouse1click) == "function" then
+		pcall(mouse1click)
+	end
+end
+
+local function updateKillAura(now, char, hrp)
+	if State["farm.killAura"] ~= true then
+		farmState.auraNext = 0
+		return
+	end
+	ensureCombat()
+	local radius = math.clamp(tonumber(State["farm.auraRadius"]) or 600, 50, 5000)
+	local targets = getAuraTargets(hrp, radius)
+	farmState.statusAura = #targets
+	if #targets == 0 then
+		return
+	end
+	if State["farm.auraPull"] == true and now >= farmState.auraPullNext then
+		farmState.auraPullNext = now + 0.1
+		pullMobsToAnchor(hrp.Position, targets)
+	end
+	if State["farm.auraAutoAttack"] ~= true then
+		return
+	end
+	local delay = math.clamp(tonumber(State["farm.auraDelay"]) or 100, 30, 1000) / 1000
+	if now < farmState.auraNext then
+		return
+	end
+	farmState.auraNext = now + delay
+	performFastAttack(char, targets, radius)
+end
+
+local function handleUltima(now, char, hrp)
+	ensureCombat()
+	local speed = tonumber(State["farm.flySpeed"]) or 150
+	local height = math.clamp(tonumber(State["farm.ultimaHeight"]) or 20, 5, 150)
+	local radius = math.clamp(tonumber(State["farm.ultimaRadius"]) or 600, 100, 5000)
+	local attackDelay = math.clamp(tonumber(State["farm.ultimaAttackDelay"]) or 80, 30, 1000) / 1000
+
+	if handleAutoQuest(now, hrp) then
+		return
+	end
+	local active = detectActiveQuest() or getDesiredQuest()
+	if not active then
+		return
+	end
+	farmState.statusQuest = active.label
+	if farmState.ultimaQuestKey ~= active.label then
+		farmState.ultimaQuestKey = active.label
+		farmState.ultimaTarget = nil
+		farmState.ultimaAnchor = nil
+	end
+	local mobs = getAliveQuestMobs(active.mob)
+	farmState.statusMobs = #mobs
+	if #mobs == 0 then
+		farmState.ultimaTarget = nil
+		farmState.ultimaAnchor = nil
+		local spawn = getMobSpawn(active.mob)
+		local goal
+		if spawn then
+			goal = spawn.Position + Vector3.new(0, height, 0)
+			farmState.statusTarget = "Spawn: " .. active.mob
+			farmState.statusPhase = "flying to spawn"
+		else
+			goal = Vector3.new(active.x, active.y + height, active.z)
+			farmState.statusTarget = "Quest area: " .. active.mob
+			farmState.statusPhase = "waiting for mobs"
+		end
+		travelTo(goal, speed, 8)
+		return
+	end
+
+	local target = farmState.ultimaTarget
+	local valid = false
+	if target and target.Parent then
+		local hum = target:FindFirstChildOfClass("Humanoid")
+		local part = target:FindFirstChild("HumanoidRootPart")
+		if hum and hum.Health > 0 and part then
+			valid = true
+		end
+	end
+	if not valid then
+		local best, bestD = nil, math.huge
+		for _, model in ipairs(mobs) do
+			local part = model:FindFirstChild("HumanoidRootPart")
+			if part then
+				local d = (part.Position - hrp.Position).Magnitude
+				if d < bestD then
+					best, bestD = model, d
+				end
+			end
+		end
+		target = best
+		farmState.ultimaTarget = target
+		farmState.ultimaAnchor = nil
+	end
+	if not target then
+		return
+	end
+	local targetPart = target:FindFirstChild("HumanoidRootPart")
+	if not targetPart then
+		return
+	end
+	if not farmState.ultimaAnchor then
+		farmState.ultimaAnchor = targetPart.Position
+	end
+	local anchor = farmState.ultimaAnchor
+	if (targetPart.Position - anchor).Magnitude > 60 then
+		anchor = targetPart.Position
+		farmState.ultimaAnchor = anchor
+	end
+
+	local hoverPos = anchor + Vector3.new(0, height, 0)
+	local arrived = travelTo(hoverPos, speed, 6)
+	farmState.statusTarget = target.Name .. (arrived and " (hover)" or " (flying)")
+	farmState.statusPhase = arrived and "hovering & attacking" or "flying to mobs"
+
+	if now >= farmState.auraPullNext then
+		farmState.auraPullNext = now + 0.1
+		local pullList = getEnemiesInRadius(anchor, radius)
+		farmState.statusAura = #pullList
+		pullMobsToAnchor(anchor, pullList)
+	end
+
+	if arrived and now >= farmState.auraNext then
+		farmState.auraNext = now + attackDelay
+		local attackTargets = getEnemiesInRadius(anchor, math.min(radius, 200))
+		if #attackTargets == 0 then
+			attackTargets = getEnemiesInRadius(anchor, radius)
+		end
+		if #attackTargets > 0 then
+			performFastAttack(char, attackTargets, math.max(120, radius))
+		end
+	end
+end
+
+local function updateFarmStatus(now)
+	if now - farmState.lastStatus < 0.25 then
+		return
+	end
+	farmState.lastStatus = now
+	local active = detectActiveQuest()
+	local questLabel = active and active.label or "none"
+	local anyFarm = farmState.manualActive
+		or State["farm.ultima"] == true
+		or State["farm.autoTp"] == true
+		or State["farm.autoQuest"] == true
+		or State["farm.autoChest"] == true
+		or State["farm.autoFruit"] == true
+		or State["farm.killAura"] == true
+	if headerStatusLabel then
+		headerStatusLabel.Text = anyFarm and (farmState.manualActive and "MANUAL FLIGHT" or "FARM ACTIVE") or "SYSTEM ONLINE"
+		headerStatusLabel.TextColor3 = anyFarm and Theme.AccentBright or Theme.TextSoft
+	end
+	local statusLbl = StatusLabels["farm.status"]
+	if statusLbl then
+		statusLbl.Text = string.format("LV %d  //  SEA %d  //  %s  //  %s", getLevel(), getCurrentSea(), anyFarm and "FARM ACTIVE" or "IDLE", tostring(farmState.statusPhase or ""))
+	end
+	local infoLbl = StatusLabels["farm.questInfo"]
+	if infoLbl then
+		infoLbl.Text = string.format(
+			"Quest: %s  //  Mobs: %d  //  Target: %s  //  Fruits: %d  //  Chests: %d  //  Aura: %d",
+			questLabel,
+			tonumber(farmState.statusMobs) or 0,
+			tostring(farmState.statusTarget or "none"),
+			tonumber(farmState.statusFruits) or 0,
+			tonumber(farmState.statusChests) or 0,
+			tonumber(farmState.statusAura) or 0
+		)
+	end
+	local fruitLbl = StatusLabels["farm.fruitInfo"]
+	if fruitLbl then
+		fruitLbl.Text = tostring(farmState.statusFruitText or "Auto Fruit is OFF")
+	end
+end
+
+local function farmTick()
+	local now = os.clock()
+	local ultimaOn = State["farm.ultima"] == true
+	if ultimaOn ~= farmState.ultimaWasOn then
+		farmState.ultimaWasOn = ultimaOn
+		if ultimaOn then
+			playBliss()
+			farmState.statusPhase = "ULTIMA starting"
+		else
+			stopBliss()
+			cancelFly()
+			farmState.ultimaTarget = nil
+			farmState.ultimaAnchor = nil
+			farmState.statusPhase = "idle"
+		end
+	end
+
+	if ultimaOn or State["farm.autoFruit"] ~= true then
+		setNoFruitsAlert(false)
+	end
+	if State["farm.autoFruit"] ~= true then
+		farmState.statusFruitText = "Auto Fruit is OFF"
+	end
+
+	local anyTravel = ultimaOn
+		or farmState.manualActive
+		or State["farm.autoTp"] == true
+		or State["farm.autoChest"] == true
+		or State["farm.autoFruit"] == true
+		or State["farm.autoQuest"] == true
+	if not anyTravel and farmState.flyTween then
+		cancelFly()
+	end
+
+	local char, hrp = getCharacter()
+	if not char then
+		cancelFly()
+		farmState.tpTarget = nil
+		farmState.ultimaTarget = nil
+		updateNoclip()
+		return
+	end
+	updateNoclip()
+	if farmState.flyTween then
+		pcall(function()
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end)
+	end
+
+	if farmState.manualActive then
+		local goal = farmState.manualGoal
+		if not goal then
+			farmState.manualActive = false
+		else
+			local dist = (hrp.Position - goal).Magnitude
+			local speed = math.max(tonumber(State["farm.flySpeed"]) or 150, dist / 20)
+			local arrived = travelTo(goal, speed, 8)
+			farmState.statusPhase = "manual flight"
+			farmState.statusTarget = arrived and "Island (arrived)" or "Island (flying)"
+			if arrived then
+				farmState.manualActive = false
+				farmState.manualGoal = nil
+			end
+			return
+		end
+	end
+
+	if ultimaOn then
+		handleUltima(now, char, hrp)
+		return
+	end
+
+	updateKillAura(now, char, hrp)
+
+	if State["farm.autoQuest"] == true then
+		if handleAutoQuest(now, hrp) then
+			return
+		end
+	end
+
+	if State["farm.autoFruit"] == true then
+		if handleAutoFruit(now, hrp) then
+			return
+		end
+	end
+
+	if State["farm.autoChest"] == true then
+		if handleAutoChest(now, hrp) then
+			return
+		end
+	end
+
+	if State["farm.autoTp"] == true then
+		handleAutoTp(now, hrp)
+	end
+end
+
+task.spawn(function()
+	while not destroyed do
+		local ok, err = pcall(farmTick)
+		if not ok then
+			farmWarn(err)
+		end
+		pcall(updateFarmStatus, os.clock())
+		task.wait(0.05)
+	end
+	if farmState.ultimaWasOn then
+		stopBliss()
+	end
+	pcall(cancelFly)
+	pcall(setNoclip, false)
+end)
+
+--// Manual island flight + Tung Tung Tung Sahur morph
+
+local function startManualTrip(pos)
+	cancelFly()
+	farmState.manualActive = true
+	farmState.manualGoal = pos
+	farmState.statusPhase = "manual flight"
+	farmState.statusTarget = "Island"
+end
+
+local function stopManualTrip()
+	farmState.manualActive = false
+	farmState.manualGoal = nil
+	cancelFly()
+end
+
+for i, island in ipairs(ISLANDS) do
+	Actions["tp_" .. i] = function()
+		startManualTrip(island.pos + Vector3.new(0, 5, 0))
+	end
+end
+Actions.tp_stop = stopManualTrip
+
+local tungState = {
+	active = false,
+	model = nil,
+	saved = {},
+	char = nil,
+	soundToken = 0,
+}
+
+local function stopTungSound()
+	tungState.soundToken = tungState.soundToken + 1
+	if tungSound then
+		pcall(function()
+			tungSound:Stop()
+		end)
+	end
+end
+
+local function playTungSound()
+	if not tungSound then
+		return
+	end
+	tungState.soundToken = tungState.soundToken + 1
+	local token = tungState.soundToken
+	local raw = tostring(State["custom.tungSoundId"] or "")
+	local id = string.match(raw, "%d+") or "102954171955897"
+	tungSound.SoundId = "rbxassetid://" .. id
+	tungSound.Volume = tonumber(State["custom.tungVolume"]) or 2
+	tungSound.TimePosition = 0
+	pcall(function()
+		tungSound:Play()
+	end)
+	task.delay(6, function()
+		if token == tungState.soundToken and tungSound then
+			pcall(function()
+				tungSound:Stop()
+			end)
+		end
+	end)
+end
+
+local function addMorphPart(morphModel, hrp, name, size, offsetCF, color, material, shape)
+	local part = Instance.new("Part")
+	part.Name = name
+	part.Size = size
+	part.Color = color
+	part.Material = material or Enum.Material.Wood
+	part.Anchored = false
+	part.CanCollide = false
+	part.Massless = true
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	if shape then
+		part.Shape = shape
+	end
+	part.CFrame = hrp.CFrame * offsetCF
+	part.Parent = morphModel
+	local weld = Instance.new("WeldConstraint")
+	weld.Name = "TungWeld"
+	weld.Part0 = hrp
+	weld.Part1 = part
+	weld.Parent = part
+	return part
+end
+
+local function morphTung()
+	local char, hrp = getCharacter()
+	if not char or not hrp then
+		return
+	end
+	if tungState.active and tungState.model and tungState.model.Parent then
+		playTungSound()
+		return
+	end
+	if tungState.model then
+		pcall(function()
+			tungState.model:Destroy()
+		end)
+		tungState.model = nil
+	end
+	tungState.saved = {}
+	tungState.char = char
+
+	local morphModel = Instance.new("Model")
+	morphModel.Name = "TungMorph"
+	morphModel.Parent = char
+	tungState.model = morphModel
+
+	for _, obj in ipairs(char:GetChildren()) do
+		if obj:IsA("BasePart") and obj ~= hrp then
+			tungState.saved[obj] = obj.Transparency
+			obj.Transparency = 1
+		elseif obj:IsA("Accessory") then
+			local handle = obj:FindFirstChild("Handle")
+			if handle and handle:IsA("BasePart") then
+				tungState.saved[handle] = handle.Transparency
+				handle.Transparency = 1
+			end
+		end
+	end
+
+	local wood = Color3.fromRGB(138, 92, 54)
+	local woodLight = Color3.fromRGB(168, 118, 74)
+	local woodDark = Color3.fromRGB(96, 62, 36)
+	local white = Color3.fromRGB(250, 250, 245)
+	local black = Color3.fromRGB(18, 16, 16)
+
+	addMorphPart(morphModel, hrp, "TungBody", Vector3.new(4.2, 4.2, 2.6), CFrame.new(0, 0.2, 0), wood, Enum.Material.Wood)
+	addMorphPart(morphModel, hrp, "TungHead", Vector3.new(3.0, 2.8, 2.8), CFrame.new(0, 3.6, 0), woodLight, Enum.Material.Wood)
+	addMorphPart(morphModel, hrp, "TungLeftArm", Vector3.new(1.3, 4.0, 1.3), CFrame.new(-2.9, 0.5, 0), wood, Enum.Material.Wood)
+	addMorphPart(morphModel, hrp, "TungRightArm", Vector3.new(1.3, 4.0, 1.3), CFrame.new(2.9, 0.5, 0), wood, Enum.Material.Wood)
+	addMorphPart(morphModel, hrp, "TungLeftLeg", Vector3.new(1.4, 3.0, 1.4), CFrame.new(-1.1, -3.2, 0), woodDark, Enum.Material.Wood)
+	addMorphPart(morphModel, hrp, "TungRightLeg", Vector3.new(1.4, 3.0, 1.4), CFrame.new(1.1, -3.2, 0), woodDark, Enum.Material.Wood)
+	addMorphPart(morphModel, hrp, "TungEyeL", Vector3.new(0.8, 0.8, 0.35), CFrame.new(-0.65, 3.85, -1.42), white, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "TungEyeR", Vector3.new(0.8, 0.8, 0.35), CFrame.new(0.65, 3.85, -1.42), white, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "TungPupilL", Vector3.new(0.36, 0.36, 0.2), CFrame.new(-0.65, 3.85, -1.65), black, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "TungPupilR", Vector3.new(0.36, 0.36, 0.2), CFrame.new(0.65, 3.85, -1.65), black, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	addMorphPart(morphModel, hrp, "TungMouth", Vector3.new(1.5, 0.4, 0.2), CFrame.new(0, 2.95, -1.42), black, Enum.Material.SmoothPlastic)
+	for i = -2, 2 do
+		addMorphPart(morphModel, hrp, "TungTooth" .. tostring(i + 3), Vector3.new(0.22, 0.32, 0.12), CFrame.new(i * 0.32, 2.95, -1.56), white, Enum.Material.SmoothPlastic)
+	end
+	addMorphPart(morphModel, hrp, "TungBrowL", Vector3.new(0.9, 0.18, 0.18), CFrame.new(-0.65, 4.3, -1.42), black, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "TungBrowR", Vector3.new(0.9, 0.18, 0.18), CFrame.new(0.65, 4.3, -1.42), black, Enum.Material.SmoothPlastic)
+	addMorphPart(morphModel, hrp, "TungBat", Vector3.new(5.2, 0.55, 0.55), CFrame.new(3.7, 1.8, -0.2) * CFrame.Angles(0, 0, math.rad(-28)), woodDark, Enum.Material.Wood, Enum.PartType.Cylinder)
+
+	tungState.active = true
+	playTungSound()
+end
+
+local function unmorphTung()
+	if tungState.model then
+		pcall(function()
+			tungState.model:Destroy()
+		end)
+		tungState.model = nil
+	end
+	for part, transparency in pairs(tungState.saved) do
+		if part and part.Parent then
+			pcall(function()
+				part.Transparency = transparency
+			end)
+		end
+	end
+	tungState.saved = {}
+	tungState.active = false
+	stopTungSound()
+end
+
+connect(LocalPlayer.CharacterAdded, function()
+	tungState.active = false
+	tungState.model = nil
+	tungState.saved = {}
+	tungState.char = nil
+	stopTungSound()
+end)
+
+Actions.tung_morph = morphTung
+Actions.tung_unmorph = unmorphTung
+
 --// Unload / API
 
 local function destroy()
-	pcall(saveConfig) -- flush the latest settings to disk before unloading
+	if destroyed then
+		return
+	end
+	destroyed = true
+	pcall(saveConfig)
+	pcall(stopBliss)
+	pcall(stopTungSound)
+	pcall(unmorphTung)
+	pcall(cancelFly)
+	pcall(setNoclip, false)
+	if noFruitsBanner then
+		noFruitsBanner.Visible = false
+	end
 	closePopup()
-	cancelLock()
-	aimRunning = false
-	pcall(shutdownRivals)
-	pcall(function()
-		RunService:UnbindFromRenderStep("AirHubUI_Cursor")
-	end)
-	pcall(function()
-		RunService:UnbindFromRenderStep("AirHubUI_Render")
-	end)
 	restoreMouseState()
+	pcall(function()
+		RunService:UnbindFromRenderStep("SannyProject_Cursor")
+	end)
 	for i = #connections, 1, -1 do
 		local conn = connections[i]
 		connections[i] = nil
@@ -4170,15 +4205,11 @@ local function destroy()
 			conn:Disconnect()
 		end)
 	end
-	if visualGui then
-		visualGui:Destroy()
-	end
-	table.clear(playerVisuals)
 	if gui then
 		gui:Destroy()
 	end
-	if blur then
-		blur:Destroy()
+	if env.SannyProject == api then
+		env.SannyProject = nil
 	end
 	if env.AirHubUI == api then
 		env.AirHubUI = nil
@@ -4188,12 +4219,14 @@ end
 api = {
 	State = State,
 	Menu = MENU,
-	Version = AIRHUB_VERSION,
+	Version = VERSION,
 	SetVisible = setVisible,
 	Toggle = function()
 		setVisible(not visible)
 	end,
+	Reset = Actions.reset,
 	Destroy = destroy,
 }
 
+env.SannyProject = api
 env.AirHubUI = api
