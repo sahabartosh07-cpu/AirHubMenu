@@ -4,7 +4,7 @@
 	Owner: sahabartosh07-cpu
 	Co-owner: jonnypups
 
-	Neon violet/graphite restyle of the existing menu. The Farm tab is functional for Blox Fruits:
+	Industrial purple/black menu. The Farm tab is functional for Blox Fruits:
 	Auto TP (quest mobs), Auto Quest, Auto Chest, Auto Fruit (with red
 	NO FRUITS + 1s siren), Kill Aura and AUTO FARM ULTIMA. Teleport and
 	Custom Skins (Tung Morph) tabs are included. All other tabs are inert UI
@@ -31,7 +31,7 @@ end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VERSION = "2027.01.03-neon"
+local VERSION = "2027.01.03-sanny"
 
 --// Environment
 
@@ -53,43 +53,47 @@ end
 
 print("[SannyProject] build " .. VERSION .. " loaded (Blox Fruits Farm)")
 
---// Reference restyle: graphite cards, violet surfaces, hot-pink accents.
+--// Theme (violet / black industrial)
+
 local Theme = {
-    Black = Color3.fromRGB(9, 9, 15),
-    Window = Color3.fromRGB(14, 13, 23),
-    WindowTop = Color3.fromRGB(22, 17, 36),
-    Panel = Color3.fromRGB(22, 20, 35),
-    PanelAlt = Color3.fromRGB(31, 26, 47),
-    HeaderA = Color3.fromRGB(37, 24, 58),
-    HeaderB = Color3.fromRGB(15, 14, 24),
-    Element = Color3.fromRGB(33, 28, 48),
-    ElementHover = Color3.fromRGB(47, 33, 66),
-    PopupBg = Color3.fromRGB(24, 21, 38),
-    Border = Color3.fromRGB(66, 49, 85),
-    BorderSoft = Color3.fromRGB(43, 35, 57),
-    Accent = Color3.fromRGB(238, 50, 139),
-    AccentBright = Color3.fromRGB(255, 143, 200),
-    AccentDim = Color3.fromRGB(125, 53, 117),
-    AccentDark = Color3.fromRGB(57, 27, 55),
-    Glow = Color3.fromRGB(153, 100, 255),
-    Text = Color3.fromRGB(235, 230, 243),
-    TextSoft = Color3.fromRGB(192, 184, 207),
-    TextDim = Color3.fromRGB(137, 124, 157),
-    TextMuted = Color3.fromRGB(108, 96, 129),
-    White = Color3.fromRGB(255, 249, 253),
-    Danger = Color3.fromRGB(255, 72, 104),
+	Black = Color3.fromRGB(4, 4, 7),
+	Window = Color3.fromRGB(9, 8, 14),
+	WindowTop = Color3.fromRGB(20, 16, 34),
+	Panel = Color3.fromRGB(17, 15, 26),
+	PanelAlt = Color3.fromRGB(25, 21, 38),
+	HeaderA = Color3.fromRGB(34, 24, 58),
+	HeaderB = Color3.fromRGB(13, 11, 21),
+	Element = Color3.fromRGB(13, 12, 20),
+	ElementHover = Color3.fromRGB(32, 26, 50),
+	PopupBg = Color3.fromRGB(22, 19, 34),
+
+	Border = Color3.fromRGB(70, 52, 112),
+	BorderSoft = Color3.fromRGB(40, 33, 62),
+
+	Accent = Color3.fromRGB(148, 92, 255),
+	AccentBright = Color3.fromRGB(202, 178, 255),
+	AccentDim = Color3.fromRGB(92, 58, 176),
+	AccentDark = Color3.fromRGB(46, 30, 88),
+	Glow = Color3.fromRGB(120, 70, 255),
+
+	Text = Color3.fromRGB(242, 239, 252),
+	TextSoft = Color3.fromRGB(190, 184, 212),
+	TextDim = Color3.fromRGB(120, 114, 146),
+	TextMuted = Color3.fromRGB(82, 78, 104),
+
+	White = Color3.fromRGB(255, 255, 255),
+	Danger = Color3.fromRGB(255, 72, 104),
 }
 
 --// Layout
 
 local WIN_W, WIN_H = 940, 660
-local TOP_H = 64
-local SUB_H = 42
-local SIDE_W = 184
+local TOP_H = 96
+local SIDE_W = 200
 local PAGE_PAD = 16
 local COL_GAP = 14
 local CONTENT_W = WIN_W - SIDE_W
-local CONTENT_H = WIN_H - TOP_H - SUB_H
+local CONTENT_H = WIN_H - TOP_H
 local COL_W = math.floor((CONTENT_W - PAGE_PAD * 2 - COL_GAP) / 2)
 
 --// Helpers
@@ -166,39 +170,6 @@ local dragging = false
 local dragStart = Vector2.zero
 local dragStartCenter = Vector2.zero
 local destroyed = false
-
--- One live tween per object; interrupted transitions release their listener.
-local uiTweens = {}
-local function stopMotion(inst)
-    local old = uiTweens[inst]
-    if old then
-        uiTweens[inst] = nil
-        old.connection:Disconnect()
-        old.tween:Cancel()
-        old.tween:Destroy()
-    end
-end
-local function motion(inst, goals, duration, finished)
-    if destroyed then return end
-    stopMotion(inst)
-    local tween = TweenService:Create(inst,
-        TweenInfo.new(duration or 0.16, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), goals)
-    local record = { tween = tween }
-    record.connection = tween.Completed:Connect(function(state)
-        if uiTweens[inst] ~= record then return end
-        uiTweens[inst] = nil
-        record.connection:Disconnect()
-        tween:Destroy()
-        if state == Enum.PlaybackState.Completed and not destroyed and finished then finished() end
-    end)
-    uiTweens[inst] = record
-    tween:Play()
-end
-local function stopAllMotion()
-    local pending = {}
-    for inst in pairs(uiTweens) do pending[#pending + 1] = inst end
-    for _, inst in ipairs(pending) do stopMotion(inst) end
-end
 
 -- Forward declarations (assigned later, referenced by callbacks)
 local scheduleSave
@@ -345,19 +316,19 @@ local overlay = create("Frame", {
 	Parent = gui,
 })
 
-local root = create("CanvasGroup", {
+local root = create("Frame", {
 	Name = "Window",
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
 	Size = UDim2.fromOffset(WIN_W, WIN_H),
-	BackgroundColor3 = Color3.new(1, 1, 1),
+	BackgroundColor3 = Theme.Window,
 	BackgroundTransparency = 0,
 	BorderSizePixel = 0,
 	ZIndex = 1,
 	Parent = gui,
 })
-corner(root, 14)
-stroke(root, Theme.Border, 1, 0.15)
+corner(root, 10)
+stroke(root, Theme.AccentDim, 1, 0.05)
 create("UIGradient", {
 	Color = ColorSequence.new({
 		ColorSequenceKeypoint.new(0, Theme.WindowTop),
@@ -486,7 +457,7 @@ local function controlHeight(spec)
 	if t == "toggle" then
 		return 34
 	elseif t == "slider" then
-		return 36
+		return 46
 	elseif t == "dropdown" or t == "colorpicker" or t == "textbox" or t == "button" then
 		return 36
 	elseif t == "status" then
@@ -512,7 +483,7 @@ local function buildToggle(parent, spec, y)
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		ZIndex = 3,
 	})
-	local stateLbl = makeLabel(row, "", UDim2.new(1, -82, 0, 0), UDim2.fromOffset(38, 34), {
+	local stateLbl = makeLabel(row, "OFF", UDim2.new(1, -98, 0, 0), UDim2.fromOffset(38, 34), {
 		TextXAlignment = Enum.TextXAlignment.Right,
 		TextColor3 = Theme.TextDim,
 		TextSize = 10,
@@ -523,8 +494,8 @@ local function buildToggle(parent, spec, y)
 		Name = "Track",
 		BackgroundColor3 = Theme.Black,
 		BorderSizePixel = 0,
-		Position = UDim2.new(1, -36, 0.5, -10),
-		Size = UDim2.fromOffset(36, 20),
+		Position = UDim2.new(1, -52, 0.5, -11),
+		Size = UDim2.fromOffset(52, 22),
 		ZIndex = 4,
 		Parent = row,
 	})
@@ -535,7 +506,7 @@ local function buildToggle(parent, spec, y)
 		BackgroundColor3 = Theme.Accent,
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(1, 1),
-		Size = UDim2.fromOffset(0, 18),
+		Size = UDim2.fromOffset(0, 20),
 		ZIndex = 5,
 		Parent = track,
 	})
@@ -551,7 +522,7 @@ local function buildToggle(parent, spec, y)
 		BorderSizePixel = 0,
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, 3, 0.5, 0),
-		Size = UDim2.fromOffset(14, 14),
+		Size = UDim2.fromOffset(16, 16),
 		ZIndex = 6,
 		Parent = track,
 	})
@@ -576,21 +547,20 @@ local function buildToggle(parent, spec, y)
 		if spec.id == "crosshair.mouseCursor" then
 			forceCursor = current
 		end
-		motion(fill, { Size = UDim2.fromOffset(current and 34 or 0, 18) })
-		motion(knob, { Position = UDim2.new(0, current and 20 or 3, 0.5, 0),
-            BackgroundColor3 = current and Theme.White or Theme.TextDim })
-		-- Knob colour and position share one interruptible transition.
-		stateLbl.Text = ""
+		fill.Size = UDim2.fromOffset(current and 50 or 0, 20)
+		knob.Position = UDim2.new(0, current and 33 or 3, 0.5, 0)
+		knob.BackgroundColor3 = current and Theme.White or Theme.TextSoft
+		stateLbl.Text = current and "ON" or "OFF"
 		stateLbl.TextColor3 = current and Theme.AccentBright or Theme.TextDim
-		motion(trackStroke, { Color = current and Theme.Accent or Theme.Border })
-		motion(track, { BackgroundColor3 = current and Theme.AccentDark or Theme.Black })
+		trackStroke.Color = current and Theme.Accent or Theme.Border
+		track.BackgroundColor3 = current and Theme.AccentDark or Theme.Black
 	end
 
 	hit.MouseEnter:Connect(function()
-		motion(row, { BackgroundTransparency = 0.50 })
+		row.BackgroundTransparency = 0.55
 	end)
 	hit.MouseLeave:Connect(function()
-		motion(row, { BackgroundTransparency = 1 })
+		row.BackgroundTransparency = 1
 	end)
 	hit.Activated:Connect(function()
 		apply(not current)
@@ -609,15 +579,15 @@ local function buildSlider(parent, spec, y)
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(10, y),
-		Size = UDim2.new(1, -20, 0, 36),
+		Size = UDim2.new(1, -20, 0, 46),
 		ZIndex = 2,
 		Parent = parent,
 	})
-	makeLabel(row, spec.label, UDim2.fromOffset(0, 0), UDim2.new(0.48, 0, 0, 34), {
+	makeLabel(row, spec.label, UDim2.fromOffset(0, 2), UDim2.new(1, -78, 0, 18), {
 		TextTruncate = Enum.TextTruncate.AtEnd,
 		ZIndex = 3,
 	})
-	local valLbl = makeLabel(row, "", UDim2.new(1, -46, 0, 0), UDim2.fromOffset(46, 34), {
+	local valLbl = makeLabel(row, "", UDim2.new(1, -78, 0, 2), UDim2.fromOffset(78, 18), {
 		TextXAlignment = Enum.TextXAlignment.Right,
 		TextColor3 = Theme.AccentBright,
 		TextSize = 11,
@@ -627,8 +597,8 @@ local function buildSlider(parent, spec, y)
 		Name = "Track",
 		BackgroundColor3 = Theme.Black,
 		BorderSizePixel = 0,
-		Position = UDim2.new(0.52, 0, 0, 16),
-		Size = UDim2.new(0.48, -56, 0, 4),
+		Position = UDim2.fromOffset(0, 30),
+		Size = UDim2.new(1, 0, 0, 6),
 		ZIndex = 4,
 		Parent = row,
 	})
@@ -652,7 +622,7 @@ local function buildSlider(parent, spec, y)
 		BorderSizePixel = 0,
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.new(0, 0, 0.5, 0),
-		Size = UDim2.fromOffset(10, 10),
+		Size = UDim2.fromOffset(14, 14),
 		ZIndex = 6,
 		Parent = track,
 	})
@@ -690,8 +660,8 @@ local function buildSlider(parent, spec, y)
 			pct = (v - spec.min) / (spec.max - spec.min)
 		end
 		pct = math.clamp(pct, 0, 1)
-		motion(fill, { Size = UDim2.new(pct, 0, 1, 0) }, 0.08)
-		motion(thumb, { Position = UDim2.new(pct, 0, 0.5, 0) }, 0.08)
+		fill.Size = UDim2.new(pct, 0, 1, 0)
+		thumb.Position = UDim2.new(pct, 0, 0.5, 0)
 		valLbl.Text = formatValue(v)
 	end
 	local function updateFromX(x)
@@ -707,10 +677,10 @@ local function buildSlider(parent, spec, y)
 	end
 
 	hit.MouseEnter:Connect(function()
-		motion(row, { BackgroundTransparency = 0.50 })
+		row.BackgroundTransparency = 0.55
 	end)
 	hit.MouseLeave:Connect(function()
-		motion(row, { BackgroundTransparency = 1 })
+		row.BackgroundTransparency = 1
 	end)
 	hit.InputBegan:Connect(function(input)
 		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -873,12 +843,12 @@ local function buildDropdown(parent, spec, y)
 	end
 
 	box.MouseEnter:Connect(function()
-		motion(boxStroke, { Color = Theme.Accent })
-		motion(box, { BackgroundColor3 = Theme.PanelAlt })
+		boxStroke.Color = Theme.Accent
+		box.BackgroundColor3 = Theme.PanelAlt
 	end)
 	box.MouseLeave:Connect(function()
-		motion(boxStroke, { Color = Theme.Border })
-		motion(box, { BackgroundColor3 = Theme.Element })
+		boxStroke.Color = Theme.Border
+		box.BackgroundColor3 = Theme.Element
 	end)
 	box.Activated:Connect(function()
 		if openPopupId == spec.id then
@@ -1256,13 +1226,13 @@ local function buildButton(parent, spec, y)
 	})
 	btn.MouseEnter:Connect(function()
 		btnGrad.Color = ColorSequence.new(Color3.fromRGB(88, 54, 170), Color3.fromRGB(42, 28, 82))
-		motion(btnStroke, { Color = Theme.Accent })
-        motion(lbl, { TextColor3 = Theme.AccentBright })
+		btnStroke.Color = Theme.Accent
+		lbl.TextColor3 = Theme.AccentBright
 	end)
 	btn.MouseLeave:Connect(function()
 		btnGrad.Color = ColorSequence.new(Color3.fromRGB(34, 26, 58), Color3.fromRGB(18, 15, 30))
-		motion(btnStroke, { Color = Theme.AccentDim })
-        motion(lbl, { TextColor3 = Theme.Text })
+		btnStroke.Color = Theme.AccentDim
+		lbl.TextColor3 = Theme.Text
 	end)
 	btn.Activated:Connect(function()
 		local fn = Actions[spec.action]
@@ -1843,13 +1813,40 @@ local MENU = {
 	},
 }
 
---// Quiet graphite workspace, leaving contrast to controls.
+--// Content background (subtle industrial grid)
+
 local contentBg = create("Frame", {
-    Name = "ContentBackground", BackgroundColor3 = Theme.Window, BorderSizePixel = 0,
-    Position = UDim2.new(0, SIDE_W, 0, TOP_H + SUB_H),
-    Size = UDim2.new(1, -SIDE_W, 1, -TOP_H - SUB_H),
-    ClipsDescendants = true, ZIndex = 1, Parent = root,
+	Name = "ContentBackground",
+	BackgroundColor3 = Theme.Window,
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, SIDE_W, 0, TOP_H),
+	Size = UDim2.new(1, -SIDE_W, 1, -TOP_H),
+	ClipsDescendants = true,
+	ZIndex = 1,
+	Parent = root,
 })
+for gx = 0, CONTENT_W, 28 do
+	create("Frame", {
+		BackgroundColor3 = Theme.BorderSoft,
+		BackgroundTransparency = 0.84,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(gx, 0),
+		Size = UDim2.new(0, 1, 1, 0),
+		ZIndex = 1,
+		Parent = contentBg,
+	})
+end
+for gy = 0, CONTENT_H, 28 do
+	create("Frame", {
+		BackgroundColor3 = Theme.BorderSoft,
+		BackgroundTransparency = 0.84,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, gy),
+		Size = UDim2.new(1, 0, 0, 1),
+		ZIndex = 1,
+		Parent = contentBg,
+	})
+end
 
 --// Pages
 
@@ -1858,18 +1855,23 @@ local tabButtons = {}
 local activeTab = nil
 
 local function addRivets(card)
-    -- One fine accent replaces four industrial rivets.
-    local edge = create("Frame", {
-        Name = "AccentEdge", BackgroundColor3 = Theme.Accent, BorderSizePixel = 0,
-        Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -32, 0, 1),
-        BackgroundTransparency = 0.45, ZIndex = 4, Parent = card,
-    })
-    create("UIGradient", {
-        Color = ColorSequence.new(Theme.Glow, Theme.Accent),
-        Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.8),
-            NumberSequenceKeypoint.new(0.5, 0), NumberSequenceKeypoint.new(1, 0.8) }),
-        Parent = edge,
-    })
+	local positions = {
+		{ 0, 2, 0, 2 },
+		{ 1, -5, 0, 2 },
+		{ 0, 2, 1, -5 },
+		{ 1, -5, 1, -5 },
+	}
+	for _, p in ipairs(positions) do
+		local dot = create("Frame", {
+			BackgroundColor3 = Theme.Border,
+			BorderSizePixel = 0,
+			Position = UDim2.new(p[1], p[2], p[3], p[4]),
+			Size = UDim2.fromOffset(3, 3),
+			ZIndex = 7,
+			Parent = card,
+		})
+		corner(dot, 2)
+	end
 end
 
 local function buildCard(page, x, y, section)
@@ -1893,8 +1895,17 @@ local function buildCard(page, x, y, section)
 		ZIndex = 1,
 		Parent = page,
 	})
-	corner(card, 12)
+	corner(card, 8)
 	stroke(card, Theme.BorderSoft, 1)
+	create("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Theme.PanelAlt),
+			ColorSequenceKeypoint.new(0.25, Theme.Panel),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(13, 12, 21)),
+		}),
+		Rotation = 90,
+		Parent = card,
+	})
 
 	local header = create("Frame", {
 		Name = "Header",
@@ -1904,7 +1915,16 @@ local function buildCard(page, x, y, section)
 		ZIndex = 2,
 		Parent = card,
 	})
-	corner(header, 12)
+	corner(header, 8)
+	create("UIGradient", {
+		Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(44, 31, 78)),
+			ColorSequenceKeypoint.new(0.55, Color3.fromRGB(28, 22, 46)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(22, 18, 36)),
+		}),
+		Rotation = 0,
+		Parent = header,
+	})
 	local marker = create("Frame", {
 		BackgroundColor3 = Theme.AccentBright,
 		BorderSizePixel = 0,
@@ -1915,7 +1935,7 @@ local function buildCard(page, x, y, section)
 	})
 	corner(marker, 2)
 	makeLabel(header, string.upper(section.title), UDim2.fromOffset(22, 0), UDim2.new(1, -34, 1, 0), {
-		TextSize = 10,
+		TextSize = 12,
 		Font = Enum.Font.GothamSemibold,
 		TextColor3 = Theme.TextSoft,
 		TextTruncate = Enum.TextTruncate.AtEnd,
@@ -1937,13 +1957,7 @@ local function buildCard(page, x, y, section)
 		if builder then
 			builder(card, spec, cy)
 		end
-        if i < #section.controls and spec.type ~= "note" then
-            create("Frame", { Name = "Divider", BackgroundColor3 = Theme.BorderSoft,
-                BackgroundTransparency = 0.55, BorderSizePixel = 0,
-                Position = UDim2.fromOffset(12, cy + heights[i] - 1),
-                Size = UDim2.new(1, -24, 0, 1), ZIndex = 2, Parent = card })
-        end
-        cy = cy + heights[i]
+		cy = cy + heights[i]
 	end
 	return cardH
 end
@@ -1953,8 +1967,8 @@ local function buildPage(tab)
 		Name = "Page_" .. tab.id,
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		Position = UDim2.new(0, SIDE_W, 0, TOP_H + SUB_H),
-		Size = UDim2.new(1, -SIDE_W, 1, -TOP_H - SUB_H),
+		Position = UDim2.new(0, SIDE_W, 0, TOP_H),
+		Size = UDim2.new(1, -SIDE_W, 1, -TOP_H),
 		CanvasSize = UDim2.new(0, 0, 0, 0),
 		ScrollBarThickness = 3,
 		ScrollBarImageColor3 = Theme.Accent,
@@ -1983,106 +1997,222 @@ for _, tab in ipairs(MENU) do
 	buildPage(tab)
 end
 
---// Header: reference 1 proportions, reference 2 violet/pink finish.
+--// Header
+
 local header = create("Frame", {
-    Name = "TopBar", BackgroundColor3 = Color3.new(1, 1, 1), BorderSizePixel = 0,
-    Size = UDim2.new(1, 0, 0, TOP_H), ZIndex = 4, Parent = root,
+	Name = "TopBar",
+	BackgroundColor3 = Theme.Panel,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 0),
+	Size = UDim2.new(1, 0, 0, TOP_H),
+	ZIndex = 4,
+	Parent = root,
 })
-create("UIGradient", { Color = ColorSequence.new(Theme.HeaderA, Theme.HeaderB), Parent = header })
+create("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.HeaderA),
+		ColorSequenceKeypoint.new(0.55, Theme.Panel),
+		ColorSequenceKeypoint.new(1, Theme.HeaderB),
+	}),
+	Rotation = 0,
+	Parent = header,
+})
 local headerLine = create("Frame", {
-    BackgroundColor3 = Theme.White, BorderSizePixel = 0,
-    Position = UDim2.new(0, 0, 1, -1), Size = UDim2.new(1, 0, 0, 1), ZIndex = 5, Parent = header,
+	BackgroundColor3 = Theme.AccentDim,
+	BorderSizePixel = 0,
+	Position = UDim2.new(0, 0, 1, -2),
+	Size = UDim2.new(1, 0, 0, 2),
+	ZIndex = 5,
+	Parent = header,
 })
-create("UIGradient", { Color = ColorSequence.new(Theme.Glow, Theme.Accent), Parent = headerLine })
+create("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.Accent),
+		ColorSequenceKeypoint.new(0.5, Theme.AccentBright),
+		ColorSequenceKeypoint.new(1, Theme.Accent),
+	}),
+	Transparency = NumberSequence.new({
+		NumberSequenceKeypoint.new(0, 0.65),
+		NumberSequenceKeypoint.new(0.5, 0.05),
+		NumberSequenceKeypoint.new(1, 0.65),
+	}),
+	Rotation = 0,
+	Parent = headerLine,
+})
+
+-- Hazard stripe strip at the top edge
+do
+	local strip = create("Frame", {
+		Name = "HazardStrip",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.new(1, 0, 0, 4),
+		ZIndex = 6,
+		Parent = header,
+	})
+	local inner = create("Frame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
+		Size = UDim2.new(1, 520, 0, 32),
+		Rotation = -45,
+		ZIndex = 6,
+		Parent = strip,
+	})
+	for i = 0, 100 do
+		create("Frame", {
+			BackgroundColor3 = (i % 2 == 0) and Theme.Accent or Theme.Black,
+			BackgroundTransparency = (i % 2 == 0) and 0.2 or 0,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(i * 18, 0),
+			Size = UDim2.fromOffset(9, 32),
+			ZIndex = 6,
+			Parent = inner,
+		})
+	end
+end
+
 local logo = create("Frame", {
-    Name = "Logo", BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
-    Position = UDim2.fromOffset(16, 16), Size = UDim2.fromOffset(32, 32), ZIndex = 5, Parent = header,
+	Name = "Logo",
+	BackgroundColor3 = Theme.Accent,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(18, 17),
+	Size = UDim2.fromOffset(38, 38),
+	ZIndex = 4,
+	Parent = header,
 })
-corner(logo, 8)
-stroke(logo, Theme.AccentDim, 1, 0.15)
+corner(logo, 9)
+stroke(logo, Theme.AccentBright, 1, 0.1)
+create("UIGradient", {
+	Color = ColorSequence.new({
+		ColorSequenceKeypoint.new(0, Theme.AccentBright),
+		ColorSequenceKeypoint.new(0.5, Theme.Accent),
+		ColorSequenceKeypoint.new(1, Theme.AccentDim),
+	}),
+	Rotation = 45,
+	Parent = logo,
+})
 makeLabel(logo, "S", UDim2.fromScale(0, 0), UDim2.fromScale(1, 1), {
-    TextXAlignment = Enum.TextXAlignment.Center, Font = Enum.Font.GothamBlack,
-    TextColor3 = Theme.AccentBright, TextSize = 20, ZIndex = 6,
+	TextXAlignment = Enum.TextXAlignment.Center,
+	Font = Enum.Font.GothamBlack,
+	TextSize = 20,
+	TextColor3 = Theme.Black,
+	ZIndex = 5,
 })
-makeLabel(header, "SANNY", UDim2.fromOffset(58, 14), UDim2.fromOffset(120, 20), {
-    Font = Enum.Font.GothamBold, TextSize = 15, ZIndex = 5,
+makeLabel(header, "SANNY PROJECT", UDim2.fromOffset(68, 10), UDim2.fromOffset(330, 28), {
+	Font = Enum.Font.GothamBlack,
+	TextSize = 22,
+	TextColor3 = Theme.White,
+	ZIndex = 5,
 })
-makeLabel(header, "PROJECT / NEON", UDim2.fromOffset(58, 34), UDim2.fromOffset(120, 14), {
-    Font = Enum.Font.RobotoMono, TextSize = 8, TextColor3 = Theme.TextDim, ZIndex = 5,
+makeLabel(header, "BLOX FRUITS FARM PANEL  //  OWNER: sahabartosh07-cpu  //  CO-OWNER: jonnypups", UDim2.fromOffset(69, 40), UDim2.fromOffset(560, 14), {
+	TextSize = 10,
+	TextColor3 = Theme.TextDim,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 5,
 })
-local pageTitle = makeLabel(header, "FARM", UDim2.fromOffset(SIDE_W + 20, 13), UDim2.fromOffset(300, 21), {
-    Font = Enum.Font.GothamSemibold, TextSize = 14, ZIndex = 5,
-})
-makeLabel(header, "BLOX FRUITS  /  CONTROL PANEL", UDim2.fromOffset(SIDE_W + 20, 35), UDim2.fromOffset(300, 14), {
-    Font = Enum.Font.RobotoMono, TextSize = 9, TextColor3 = Theme.TextDim, ZIndex = 5,
-})
-fruitBarLabel = makeLabel(header, "FRUITS: 0  //  NEXT: --:--", UDim2.fromOffset(WIN_W - 420, 15), UDim2.fromOffset(190, 34), {
-    Font = Enum.Font.GothamSemibold, TextSize = 10, TextColor3 = Theme.TextSoft,
-    TextWrapped = true, TextYAlignment = Enum.TextYAlignment.Center, ZIndex = 5,
-})
+
 local status = create("Frame", {
-    BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
-    Position = UDim2.new(1, -222, 0, 17), Size = UDim2.fromOffset(164, 30), ZIndex = 5, Parent = header,
+	Name = "Status",
+	BackgroundColor3 = Theme.PanelAlt,
+	BackgroundTransparency = 0.35,
+	BorderSizePixel = 0,
+	Position = UDim2.new(1, -228, 0, 17),
+	Size = UDim2.fromOffset(164, 38),
+	ZIndex = 4,
+	Parent = header,
 })
-corner(status, 7)
+corner(status, 8)
 stroke(status, Theme.BorderSoft, 1)
 local led = create("Frame", {
-    BackgroundColor3 = Theme.Accent, BorderSizePixel = 0, Position = UDim2.fromOffset(10, 12),
-    Size = UDim2.fromOffset(6, 6), ZIndex = 6, Parent = status,
+	BackgroundColor3 = Theme.AccentBright,
+	BorderSizePixel = 0,
+	Position = UDim2.fromOffset(12, 15),
+	Size = UDim2.fromOffset(8, 8),
+	ZIndex = 5,
+	Parent = status,
 })
-corner(led, 3)
-headerStatusLabel = makeLabel(status, "SYSTEM ONLINE", UDim2.fromOffset(24, 0), UDim2.new(1, -30, 1, 0), {
-    TextSize = 9, TextTruncate = Enum.TextTruncate.AtEnd, TextColor3 = Theme.TextSoft, ZIndex = 6,
+corner(led, 4)
+headerStatusLabel = makeLabel(status, "SYSTEM ONLINE", UDim2.fromOffset(28, 6), UDim2.fromOffset(126, 14), {
+	TextSize = 10,
+	Font = Enum.Font.GothamSemibold,
+	TextColor3 = Theme.TextSoft,
+	ZIndex = 5,
 })
-local hideBtn = create("TextButton", {
-    Name = "HideButton", Text = "−", AutoButtonColor = false,
-    BackgroundColor3 = Theme.Element, BorderSizePixel = 0,
-    Position = UDim2.new(1, -44, 0, 17), Size = UDim2.fromOffset(30, 30),
-    Font = Enum.Font.Gotham, TextSize = 18, TextColor3 = Theme.TextSoft, ZIndex = 7, Parent = header,
+makeLabel(status, "BUILD " .. VERSION, UDim2.fromOffset(28, 20), UDim2.fromOffset(126, 12), {
+	TextSize = 9,
+	TextColor3 = Theme.TextDim,
+	TextTruncate = Enum.TextTruncate.AtEnd,
+	ZIndex = 5,
 })
-corner(hideBtn, 7)
-connect(hideBtn.MouseEnter, function() motion(hideBtn, { BackgroundColor3 = Theme.AccentDark, TextColor3 = Theme.White }) end)
-connect(hideBtn.MouseLeave, function() motion(hideBtn, { BackgroundColor3 = Theme.Element, TextColor3 = Theme.TextSoft }) end)
-connect(hideBtn.Activated, function() setVisible(false) end)
 
--- Secondary navigation mirrors existing pages; no invented gameplay actions.
-local quickTabs = {}
-local subnav = create("ScrollingFrame", {
-    Name = "SectionTabs", BackgroundColor3 = Theme.Black, BorderSizePixel = 0,
-    Position = UDim2.fromOffset(SIDE_W, TOP_H), Size = UDim2.new(1, -SIDE_W, 0, SUB_H),
-    CanvasSize = UDim2.fromOffset(0, 0), ScrollBarThickness = 0,
-    ScrollingDirection = Enum.ScrollingDirection.X, ZIndex = 4, Parent = root,
+local hideBtn = create("TextButton", {
+	Name = "HideButton",
+	Text = "–",
+	AutoButtonColor = false,
+	BackgroundColor3 = Theme.Element,
+	BorderSizePixel = 0,
+	Position = UDim2.new(1, -50, 0, 20),
+	Size = UDim2.fromOffset(30, 30),
+	Font = Enum.Font.RobotoMono,
+	TextSize = 14,
+	TextColor3 = Theme.TextSoft,
+	ZIndex = 7,
+	Parent = header,
 })
-local quickX = 14
-for _, tab in ipairs(MENU) do
-    local width = math.max(62, #tab.title * 7 + 20)
-    local button = create("TextButton", {
-        Name = "Quick_" .. tab.id, Text = string.upper(tab.title), AutoButtonColor = false,
-        BackgroundColor3 = Theme.AccentDark, BackgroundTransparency = 1, BorderSizePixel = 0,
-        Position = UDim2.fromOffset(quickX, 7), Size = UDim2.fromOffset(width, 28),
-        Font = Enum.Font.GothamSemibold, TextSize = 9, TextColor3 = Theme.TextDim, ZIndex = 5, Parent = subnav,
-    })
-    corner(button, 5)
-    local underline = create("Frame", {
-        BackgroundColor3 = Theme.Accent, BorderSizePixel = 0,
-        Position = UDim2.new(0, 8, 1, -1), Size = UDim2.new(1, -16, 0, 2),
-        BackgroundTransparency = 1, ZIndex = 6, Parent = button,
-    })
-    quickTabs[tab.id] = { button = button, underline = underline, title = tab.title }
-    connect(button.Activated, function() selectTab(tab.id) end)
-    connect(button.MouseEnter, function() motion(button, { TextColor3 = Theme.White }) end)
-    connect(button.MouseLeave, function()
-        motion(button, { TextColor3 = activeTab == tab.id and Theme.Text or Theme.TextDim })
-    end)
-    quickX = quickX + width + 4
+corner(hideBtn, 8)
+local hideStroke = stroke(hideBtn, Theme.Border, 1)
+hideBtn.MouseEnter:Connect(function()
+	hideBtn.BackgroundColor3 = Theme.AccentDark
+	hideStroke.Color = Theme.Accent
+	hideBtn.TextColor3 = Theme.AccentBright
+end)
+hideBtn.MouseLeave:Connect(function()
+	hideBtn.BackgroundColor3 = Theme.Element
+	hideStroke.Color = Theme.Border
+	hideBtn.TextColor3 = Theme.TextSoft
+end)
+hideBtn.Activated:Connect(function()
+	setVisible(false)
+end)
+
+-- Fruit spawn info bar (always visible while the menu is open)
+do
+	local fruitBar = create("Frame", {
+		Name = "FruitBar",
+		BackgroundColor3 = Theme.Black,
+		BackgroundTransparency = 0.35,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(0, 70),
+		Size = UDim2.new(1, 0, 0, 25),
+		ZIndex = 5,
+		Parent = header,
+	})
+	create("Frame", {
+		BackgroundColor3 = Theme.BorderSoft,
+		BorderSizePixel = 0,
+		Position = UDim2.new(0, 0, 0, 0),
+		Size = UDim2.new(1, 0, 0, 1),
+		ZIndex = 6,
+		Parent = fruitBar,
+	})
+	fruitBarLabel = makeLabel(fruitBar, "FRUITS ON MAP: 0  //  NEXT SPAWN: --:--", UDim2.fromOffset(69, 0), UDim2.new(1, -90, 1, 0), {
+		TextSize = 11,
+		Font = Enum.Font.GothamSemibold,
+		TextColor3 = Theme.TextSoft,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 6,
+	})
 end
-subnav.CanvasSize = UDim2.fromOffset(quickX + 10, 0)
 
 --// Sidebar
 
 local sidebar = create("Frame", {
 	Name = "Sidebar",
-	BackgroundColor3 = Color3.new(1, 1, 1),
+	BackgroundColor3 = Theme.Black,
 	BorderSizePixel = 0,
 	Position = UDim2.new(0, 0, 0, TOP_H),
 	Size = UDim2.new(0, SIDE_W, 1, -TOP_H),
@@ -2091,8 +2221,8 @@ local sidebar = create("Frame", {
 })
 create("UIGradient", {
 	Color = ColorSequence.new({
-		ColorSequenceKeypoint.new(0, Theme.Black),
-		ColorSequenceKeypoint.new(1, Theme.Window),
+		ColorSequenceKeypoint.new(0, Color3.fromRGB(14, 12, 24)),
+		ColorSequenceKeypoint.new(1, Color3.fromRGB(6, 5, 10)),
 	}),
 	Rotation = 90,
 	Parent = sidebar,
@@ -2105,7 +2235,7 @@ create("Frame", {
 	ZIndex = 5,
 	Parent = sidebar,
 })
-makeLabel(sidebar, "WORKSPACE", UDim2.fromOffset(18, 16), UDim2.fromOffset(160, 14), {
+makeLabel(sidebar, "// NAVIGATION", UDim2.fromOffset(18, 16), UDim2.fromOffset(160, 14), {
 	TextSize = 9,
 	TextColor3 = Theme.TextMuted,
 	ZIndex = 5,
@@ -2164,14 +2294,16 @@ for index, tab in ipairs(MENU) do
 
 	btn.MouseEnter:Connect(function()
 		if activeTab ~= tab.id then
-			motion(btn, { BackgroundColor3 = Theme.PanelAlt, BackgroundTransparency = 0.25 })
-            motion(btnStroke, { Transparency = 0.65 })
+			btn.BackgroundColor3 = Theme.PanelAlt
+			btn.BackgroundTransparency = 0.25
+			btnStroke.Transparency = 0.35
 		end
 	end)
 	btn.MouseLeave:Connect(function()
 		if activeTab ~= tab.id then
-			motion(btn, { BackgroundColor3 = Theme.Panel, BackgroundTransparency = 1 })
-            motion(btnStroke, { Transparency = 1 })
+			btn.BackgroundColor3 = Theme.Panel
+			btn.BackgroundTransparency = 1
+			btnStroke.Transparency = 1
 		end
 	end)
 	btn.Activated:Connect(function()
@@ -2201,53 +2333,61 @@ makeLabel(sidebar, "CO-OWNER: jonnypups", UDim2.new(0, 18, 1, -76), UDim2.new(1,
 	TextColor3 = Theme.TextDim,
 	ZIndex = 5,
 })
-makeLabel(sidebar, "NEON / " .. VERSION, UDim2.new(0, 18, 1, -62), UDim2.new(1, -36, 0, 14), {
+makeLabel(sidebar, "BUILD " .. VERSION, UDim2.new(0, 18, 1, -62), UDim2.new(1, -36, 0, 14), {
 	TextSize = 9,
 	TextColor3 = Theme.TextMuted,
 	TextTruncate = Enum.TextTruncate.AtEnd,
 	ZIndex = 5,
 })
 
-makeLabel(sidebar, "OWNER: sahabartosh07-cpu", UDim2.new(0, 18, 1, -44), UDim2.new(1, -30, 0, 12), {
-    TextSize = 8, TextColor3 = Theme.TextDim, ZIndex = 5,
+local barcode = create("Frame", {
+	Name = "Barcode",
+	BackgroundTransparency = 1,
+	Position = UDim2.new(0, 16, 1, -40),
+	Size = UDim2.new(1, -32, 0, 20),
+	ZIndex = 5,
+	Parent = sidebar,
 })
-makeLabel(sidebar, "[ PAGE UP ]   SHOW / HIDE", UDim2.new(0, 18, 1, -27), UDim2.new(1, -30, 0, 12), {
-    Font = Enum.Font.RobotoMono, TextSize = 8, TextColor3 = Theme.AccentBright, ZIndex = 5,
-})
+local barcodeX = 0
+local barcodeW = SIDE_W - 32
+for i = 1, 28 do
+	local w = (i % 4 == 0) and 3 or ((i % 2 == 0) and 2 or 1)
+	if barcodeX + w > barcodeW then
+		break
+	end
+	local tall = (i % 5 ~= 0)
+	create("Frame", {
+		BackgroundColor3 = (i % 3 == 0) and Theme.AccentDim or Theme.TextMuted,
+		BackgroundTransparency = 0.25,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(barcodeX, tall and 0 or 3),
+		Size = UDim2.fromOffset(w, tall and 20 or 17),
+		ZIndex = 6,
+		Parent = barcode,
+	})
+	barcodeX = barcodeX + w + 2
+end
 
 --// Tab switching
 
 selectTab = function(id)
-    if destroyed or activeTab == id or not pages[id] then return end
-    activeTab = id
-    for tid, page in pairs(pages) do
-        stopMotion(page)
-        page.Visible = (tid == id)
-        if tid == id then
-            page.Position = UDim2.new(0, SIDE_W + 10, 0, TOP_H + SUB_H)
-            motion(page, { Position = UDim2.new(0, SIDE_W, 0, TOP_H + SUB_H) }, 0.20)
-        end
-    end
-    for tid, tb in pairs(tabButtons) do
-        local active = (tid == id)
-        motion(tb.button, { BackgroundColor3 = active and Theme.AccentDark or Theme.Panel,
-            BackgroundTransparency = active and 0.05 or 1 })
-        motion(tb.stroke, { Transparency = active and 0.45 or 1 })
-        tb.indicator.Visible = active
-        motion(tb.number, { TextColor3 = active and Theme.AccentBright or Theme.TextMuted })
-        motion(tb.label, { TextColor3 = active and Theme.Text or Theme.TextSoft })
-    end
-    for tid, item in pairs(quickTabs) do
-        local active = (tid == id)
-        motion(item.button, { TextColor3 = active and Theme.Text or Theme.TextDim,
-            BackgroundTransparency = active and 0.35 or 1 })
-        motion(item.underline, { BackgroundTransparency = active and 0 or 1 })
-    end
-    pageTitle.Text = string.upper(quickTabs[id].title)
-    local selected = quickTabs[id].button
-    local maxScroll = math.max(0, subnav.CanvasSize.X.Offset - subnav.AbsoluteSize.X)
-    motion(subnav, { CanvasPosition = Vector2.new(math.clamp(selected.Position.X.Offset - 12, 0, maxScroll), 0) })
-    closePopup()
+	if activeTab == id then
+		return
+	end
+	activeTab = id
+	for tid, page in pairs(pages) do
+		page.Visible = (tid == id)
+	end
+	for tid, tb in pairs(tabButtons) do
+		local active = (tid == id)
+		tb.button.BackgroundColor3 = active and Theme.AccentDark or Theme.Panel
+		tb.button.BackgroundTransparency = active and 0.05 or 1
+		tb.stroke.Transparency = active and 0.15 or 1
+		tb.indicator.Visible = active
+		tb.number.TextColor3 = active and Theme.AccentBright or Theme.TextMuted
+		tb.label.TextColor3 = active and Theme.Text or Theme.TextSoft
+	end
+	closePopup()
 end
 
 --// Load saved UI settings (after all controls are built)
@@ -2291,27 +2431,19 @@ local function restoreMouseState()
 	end
 end
 
-local visibilityGeneration = 0
 setVisible = function(v)
-    if destroyed then return end
-    visible = v and true or false
-    visibilityGeneration = visibilityGeneration + 1
-    local generation = visibilityGeneration
-    dragging = false
-    activeSlider = nil
-    if visible then
-        if not root.Visible then root.GroupTransparency = 1 end
-        root.Visible = true
-        motion(root, { GroupTransparency = 0 }, 0.20)
-        saveMouseState()
-        if forceCursor then forceCursorVisible() end
-    else
-        closePopup()
-        restoreMouseState()
-        motion(root, { GroupTransparency = 1 }, 0.14, function()
-            if generation == visibilityGeneration and not visible then root.Visible = false end
-        end)
-    end
+	visible = v and true or false
+	root.Visible = visible
+	if visible then
+		saveMouseState()
+		if forceCursor then
+			forceCursorVisible()
+		end
+	else
+		closePopup()
+		activeSlider = nil
+		restoreMouseState()
+	end
 end
 
 --// Functions tab actions (UI only)
@@ -2403,7 +2535,11 @@ end)
 
 header.InputBegan:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		-- InputObject has no Target property; child buttons handle their own input.
+		local pos = Vector2.new(input.Position.X, input.Position.Y)
+		local hbPos, hbSize = hideBtn.AbsolutePosition, hideBtn.AbsoluteSize
+		if pos.X >= hbPos.X and pos.X <= hbPos.X + hbSize.X and pos.Y >= hbPos.Y and pos.Y <= hbPos.Y + hbSize.Y then
+			return
+		end
 		closePopup()
 		local absPos, absSize = root.AbsolutePosition, root.AbsoluteSize
 		local center = Vector2.new(absPos.X + absSize.X * 0.5, absPos.Y + absSize.Y * 0.5)
@@ -2420,7 +2556,7 @@ local function updateScale()
 		return
 	end
 	local s = math.min(1, (vp.X - 24) / WIN_W, (vp.Y - 24) / WIN_H)
-	scaleObj.Scale = math.max(s, 0.05)
+	scaleObj.Scale = math.max(s, 0.4)
 end
 
 updateScale()
@@ -2458,7 +2594,6 @@ end)
 
 --// Initial state
 
-root.GroupTransparency = 1
 setVisible(true)
 
 --// Blox Fruits Farm logic (flight, fast attack, auto quest, ultima)
@@ -3642,7 +3777,7 @@ local function performFastAttack(char, targets, radius)
 			pcall(function()
 				netAttack:FireServer(0.4, combo)
 			end)
-			-- One RegisterHit per target with the real hitId (BF.lua style)
+			-- Send one RegisterHit per target with the real hitId (BF.lua style)
 			for _, t in ipairs(targets) do
 				local part = t.head or t.part
 				if part and part.Parent then
@@ -3859,7 +3994,7 @@ local function updateFarmStatus(now)
 	local nextSpawn, interval = getNextFruitSpawnSeconds()
 	if fruitBarLabel then
 		fruitBarLabel.Text = string.format(
-			"FRUITS: %d  //  NEXT: %s\nEVERY %dm  //  AUTO: %s",
+			"FRUITS ON MAP: %d  //  NEXT FRUIT SPAWN: %s  //  SPAWN EVERY %dm  //  AUTO FRUIT: %s",
 			fruitCount,
 			formatTimer(nextSpawn),
 			math.floor(interval / 60),
@@ -3980,7 +4115,7 @@ local function farmTick()
 		else
 			local speed = farmState.autoFlySpeed or 120
 			local arrived = travelTo(goal, speed, 8)
-			farmState.statusPhase = "manual flight (auto speed " .. tostring(speed) .. ")"
+			farmState.statusPhase = "manual flight"
 			farmState.statusTarget = arrived and "Island (arrived)" or "Island (flying)"
 			if arrived then
 				farmState.manualActive = false
@@ -4224,7 +4359,6 @@ local function destroy()
 		return
 	end
 	destroyed = true
-    stopAllMotion()
 	pcall(saveConfig)
 	pcall(stopBliss)
 	pcall(stopTungSound)
