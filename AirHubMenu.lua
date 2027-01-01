@@ -31,7 +31,7 @@ end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VERSION = "2027.01.05-hook"
+local VERSION = "2027.01.06-hook"
 
 --// Environment
 
@@ -2705,16 +2705,26 @@ local encRemote = nil
 local encRemoteId = nil
 local netSeed = nil
 local encResolveAt = 0
+local netApiReady = false
 
 local function resolveEncryptedNet()
 	if os.clock() < encResolveAt then
 		return
 	end
-	encResolveAt = os.clock() + 3
-	if netSeed == nil then
-		local modules = ReplicatedStorage:FindFirstChild("Modules")
-		local net = modules and modules:FindFirstChild("Net")
-		local seedRemote = net and net:FindFirstChild("seed")
+	encResolveAt = os.clock() + 1
+	local modules = ReplicatedStorage:FindFirstChild("Modules")
+	local net = modules and modules:FindFirstChild("Net")
+	if net and not netApiReady then
+		local okNet, netApi = pcall(require, net)
+		if okNet and type(netApi) == "table" and type(netApi.RemoteEvent) == "function" then
+			pcall(function()
+				netApi.RemoteEvent(netApi, "RegisterHit", true)
+			end)
+			netApiReady = true
+		end
+	end
+	if net then
+		local seedRemote = net:FindFirstChild("seed")
 		if seedRemote and seedRemote:IsA("RemoteFunction") then
 			local ok, seed = pcall(function()
 				return seedRemote:InvokeServer()
@@ -2766,9 +2776,7 @@ local function encryptedRegisterHit(primaryPart, hits)
 	if not primaryPart or not hits or #hits == 0 then
 		return
 	end
-	if not encRemote or not encRemote.Parent or netSeed == nil then
-		resolveEncryptedNet()
-	end
+	resolveEncryptedNet()
 	if not encRemote or netSeed == nil then
 		return
 	end
@@ -3687,17 +3695,22 @@ local function handleAutoTp(now, hrp)
 	return false
 end
 
-local function getEnemiesInRadius(center, radius)
+local function getEnemiesInRadius(center, radius, onlyName)
 	local list = {}
 	local enemies = workspace:FindFirstChild("Enemies")
 	if not enemies then
 		return list
 	end
+	local wanted = onlyName and string.lower(tostring(onlyName)) or nil
 	for _, model in ipairs(enemies:GetChildren()) do
 		if model:IsA("Model") then
+			local match = true
+			if wanted and wanted ~= "" then
+				match = string.lower(model.Name) == wanted
+			end
 			local hum = model:FindFirstChildOfClass("Humanoid")
 			local part = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-			if hum and hum.Health > 0 and part and part:IsA("BasePart") then
+			if match and hum and hum.Health > 0 and part and part:IsA("BasePart") then
 				if (part.Position - center).Magnitude <= radius then
 					local head = model:FindFirstChild("Head") or part
 					list[#list + 1] = { model = model, hum = hum, part = part, head = head, isPlayer = false }
@@ -3897,12 +3910,22 @@ local function performFastAttack(char, targets, radius)
 	local primaryPart = nil
 	local hits = {}
 	for _, t in ipairs(targets) do
-		local part = t.head or t.part
-		if part and part.Parent then
-			if not primaryPart then
-				primaryPart = part
+		local model = t.model
+		if model and model.Parent then
+			local head = t.head or t.part
+			if not primaryPart and head then
+				primaryPart = head
 			end
-			hits[#hits + 1] = { t.model, part }
+			local added = false
+			for _, part in ipairs(model:GetChildren()) do
+				if part:IsA("BasePart") then
+					hits[#hits + 1] = { model, part }
+					added = true
+				end
+			end
+			if not added and head and head.Parent then
+				hits[#hits + 1] = { model, head }
+			end
 		end
 	end
 	if primaryPart and #hits > 0 then
@@ -3920,12 +3943,11 @@ local function performFastAttack(char, targets, radius)
 				hitId = HIT_DATA
 			end
 			farmState.combo = (farmState.combo % 4) + 1
-			local combo = farmState.combo
 			pcall(function()
-				netAttack:FireServer(0.4, combo)
+				netAttack:FireServer()
 			end)
 			pcall(function()
-				netHit:FireServer(primaryPart, hits, nil, hitId)
+				netHit:FireServer(primaryPart, hits, {}, hitId)
 			end)
 			if hitId then
 				-- Per-target fallback with the real hitId (BF.lua style)
@@ -4216,16 +4238,16 @@ local function handleUltima(now, char, hrp)
 
 	if now >= farmState.auraPullNext then
 		farmState.auraPullNext = now + 0.1
-		local pullList = getEnemiesInRadius(anchor, radius)
+		local pullList = getEnemiesInRadius(anchor, radius, mobName)
 		farmState.statusAura = #pullList
 		pullMobsToAnchor(anchor, pullList)
 	end
 
 	if arrived and now >= farmState.auraNext then
 		farmState.auraNext = now + attackDelay
-		local attackTargets = getEnemiesInRadius(anchor, math.min(radius, 250))
+		local attackTargets = getEnemiesInRadius(anchor, math.min(radius, 250), mobName)
 		if #attackTargets == 0 then
-			attackTargets = getEnemiesInRadius(anchor, radius)
+			attackTargets = getEnemiesInRadius(anchor, radius, mobName)
 		end
 		if #attackTargets > 0 then
 			performFastAttack(char, attackTargets, math.max(120, radius))
