@@ -960,7 +960,7 @@ local MENU = {
 }
 
 --// Two-column menu. The data in MENU remains the single source of settings.
-local restoreButton
+local restoreButton, animateVisibility, paintFruitHeader
 do
 	local C, off, dim = Theme, UDim2.fromOffset, UDim2.new
 	local regular, medium, bold = Enum.Font.BuilderSans, Enum.Font.BuilderSansMedium, Enum.Font.BuilderSansBold
@@ -971,6 +971,40 @@ do
 	local draggingInput, scrollingLock
 	local filter, jump, toggleDrawer, showSearch
 	local mode = "Global"
+	local headerH, lastTab = 55, nil
+	local reduced = false
+	pcall(function()
+		local service = game:GetService("GuiService")
+		local function sync() reduced = service.ReducedMotionEnabled end
+		sync()
+		connect(service:GetPropertyChangedSignal("ReducedMotionEnabled"),sync)
+	end)
+
+	-- Tween only when the UI changes. A fresh request supersedes a pending transition.
+	local playing = setmetatable({}, {__mode="kv"})
+	local function cancelMotion(obj)
+		local prev = playing[obj]
+		if prev then
+			playing[obj] = nil
+			prev:Cancel()
+		end
+	end
+	local function ease(obj, duration, goal, done)
+		cancelMotion(obj)
+		if reduced or duration <= 0 then
+			for k,v in pairs(goal) do obj[k]=v end
+			if done then done() end
+			return
+		end
+		local t = TweenService:Create(obj,TweenInfo.new(duration,Enum.EasingStyle.Quart,Enum.EasingDirection.Out),goal)
+		playing[obj]=t
+		t.Completed:Once(function(state)
+			if playing[obj]~=t then return end
+			playing[obj]=nil
+			if done and not destroyed and state==Enum.PlaybackState.Completed then done() end
+		end)
+		t:Play()
+	end
 	local function box(p, name, x, y, w, h, color, radius, z, kind)
 		local ob = create(kind or "Frame", {
 			Name = name, Position = off(x,y), Size = off(w,h), BorderSizePixel = 0,
@@ -994,8 +1028,8 @@ do
 		return b
 	end
 	local function hover(b, normal, over)
-		b.MouseEnter:Connect(function() b.BackgroundColor3 = over end)
-		b.MouseLeave:Connect(function() b.BackgroundColor3 = normal end)
+		b.MouseEnter:Connect(function() ease(b,.12,{BackgroundColor3=over}) end)
+		b.MouseLeave:Connect(function() ease(b,.15,{BackgroundColor3=normal}) end)
 	end
 	local function edge(o,col)
 		return stroke(o,col or C.Edge,1)
@@ -1086,10 +1120,13 @@ do
 		return inp.UserInputType == (ending and mouse or motion)
 	end
 	local function stopDrag()
+		if activeSlider and activeSlider.thumb then
+			ease(activeSlider.thumb,.14,{Size=off(12,12)})
+		end
 		if scrollingLock then scrollingLock.ScrollingEnabled = true end
 		scrollingLock, activeSlider, draggingInput, dragging = nil, nil, nil, false
 	end
-	local function bindRange(parent, target, bar, update)
+	local function bindRange(parent, target, bar, update, thumb)
 		target.InputBegan:Connect(function(inp)
 			if not press(inp) or activeSlider or dragging then return end
 			if parent then scrollingLock = parent; parent.ScrollingEnabled = false end
@@ -1097,7 +1134,8 @@ do
 				local size = bar.AbsoluteSize.X
 				if size > 0 then update(math.clamp((x-bar.AbsolutePosition.X)/size,0,1)) end
 			end
-			activeSlider = {input=inp, update=drag}
+			activeSlider = {input=inp, update=drag, thumb=thumb}
+			if thumb then ease(thumb,.1,{Size=off(15,15)}) end
 			drag(inp.Position.X)
 		end)
 	end
@@ -1115,7 +1153,8 @@ do
 		popupFrame=box(overlay,"Popup",x,y,w,h,C.Panel,10,6)
 		popupFrame.Active = true
 		edge(popupFrame,rgb("30313D"))
-		create("UIScale",{Scale=s, Parent=popupFrame})
+		local popScale=create("UIScale",{Scale=s*.965, Parent=popupFrame})
+		ease(popScale,.14,{Scale=s})
 		return popupFrame
 	end
 	local function choices(anchor, key, opts, current, onPick, w)
@@ -1266,8 +1305,12 @@ do
 					if fn then fn() end
 				end
 			end)
-			b.MouseEnter:Connect(function() label.TextColor3=C.White end)
-			b.MouseLeave:Connect(function() label.TextColor3=kind=="note" and C.TextSoft or C.Text end)
+			b.MouseEnter:Connect(function()
+				ease(label,.12,{Position=off(18,0),TextColor3=C.White})
+			end)
+			b.MouseLeave:Connect(function()
+				ease(label,.16,{Position=off(15,0),TextColor3=kind=="note" and C.TextSoft or C.Text})
+			end)
 			return data
 		end
 		local label=text(row,name,15,0,w-80,h,13,C.Text)
@@ -1282,11 +1325,7 @@ do
 			local knob=box(pill,"Knob",2,2,16,16,C.Knob,8)
 			local seen=false
 			local function slide(ob,props)
-				if seen and page.obj.Visible and visible then
-					TweenService:Create(ob,TweenInfo.new(.11,Enum.EasingStyle.Quad,Enum.EasingDirection.Out),props):Play()
-				else
-					for k,v in pairs(props) do ob[k]=v end
-				end
+				ease(ob,seen and page.obj.Visible and visible and .16 or 0,props)
 			end
 			rebind=function(v)
 				local on=v==true
@@ -1314,7 +1353,7 @@ do
 			label.Size=off(x-19,h)
 			local track=box(row,"Track",x,18,len,4,C.Hover,2)
 			local fill=box(track,"Fill",0,0,1,4,C.Accent,2)
-			local thumb=box(track,"Thumb",0,0,12,12,C.White,6,3)
+			local thumb=box(track,"Thumb",0,0,12,12,C.White,8,3)
 			thumb.AnchorPoint=Vector2.new(.5,.5)
 			local chip=field(row,"Value",w-pad-15,9,pad,22)
 			local edit=input(chip,"Number",0,0,pad-2,20,11)
@@ -1334,7 +1373,7 @@ do
 			end)
 			bindRange(page.obj,hit(row,"SliderHit",x-7,1,len+14,h-2),track,function(q)
 				apply(s.min+q*(s.max-s.min))
-			end)
+			end,thumb)
 		elseif kind=="dropdown" then
 			local n=math.min(135,math.floor(w*.45))
 			label.Size=off(w-36-n,h)
@@ -1381,6 +1420,27 @@ do
 	edge(body,rgb("1A1B1E"))
 	local head=box(body,"Header",0,0,628,55,nil,nil,4)
 	local rule=box(head,"Rule",10,54,608,1,rgb("171820"))
+	-- Mirror the existing status clock. No second counter or extra map scans.
+	local fruitHud=box(head,"FruitTimer",270,11,282,32,nil,nil,3)
+	local dial=box(fruitHud,"Clock",7,9,14,14,nil,7)
+	stroke(dial,C.Accent,1.5)
+	line(dial,7,3,7,7,1,C.AccentBright)
+	line(dial,7,7,10,9,1,C.AccentBright)
+	text(fruitHud,"Фрукт через",31,0,84,32,13,C.Text)
+	local timeLeft=text(fruitHud,"≈ --:--",115,0,63,32,14,C.AccentBright,medium,center)
+	timeLeft.Name="Countdown"
+	box(fruitHud,"Separator",186,9,1,14,C.Edge)
+	local onMap=text(fruitHud,"На карте: —",200,0,82,32,12,C.TextSoft)
+	onMap.Name="OnMap"
+	paintFruitHeader=function(count,clock)
+		local displayTime="≈ "..clock
+		if timeLeft.Text~=displayTime then timeLeft.Text=displayTime end
+		local summary="На карте: "..tostring(count)
+		if onMap.Text~=summary then
+			onMap.Text=summary
+			ease(onMap,.2,{TextColor3=count>0 and C.White or C.TextSoft})
+		end
+	end
 	local grip=hit(head,"Drag",248,0,325,54)
 	local menuBtn=hit(head,"Menu",5,5,39,44,function() toggleDrawer() end)
 	icon(menuBtn,"bars",12,14,C.Text)
@@ -1396,6 +1456,8 @@ do
 	edge(scope,rgb("16171B")); corner(scope,5)
 	local scopeLabel=text(scope,mode,10,0,55,28,13,C.Text)
 	chevron(scope,66,14,true,C.Text)
+	hover(scope,C.Window,C.Hover)
+	hover(profile,C.Window,C.Hover)
 	local searchButton=hit(head,"SearchButton",580,7,40,40,function() showSearch(true) end)
 	icon(searchButton,"search",12,12,C.Text)
 	local searchBar=box(head,"Search",8,8,610,38,C.Panel,7,8)
@@ -1415,6 +1477,7 @@ do
 	box(rail,"Rule",9,54,150,1,rgb("14171E"))
 	local nav=scroll(rail,"Navigation",5,55,161,500)
 	nav.ScrollBarThickness=0
+	local focus=box(nav,"SelectedTab",4,29,150,32,C.Selected,7,1)
 	local foot=hit(rail,"Minimize",9,556,150,55,function() setVisible(false) end)
 	box(foot,"Rule",0,0,150,1,rgb("14171E"))
 	logo(foot,5,11,true)
@@ -1436,13 +1499,15 @@ do
 		local b=hit(nav,"Tab_"..tab.id,4,navY,150,32,function()
 			showSearch(false); mode="Global"; scopeLabel.Text=mode; selectTab(tab.id)
 		end)
-		b.BackgroundTransparency=0; corner(b,7)
+		b.BackgroundColor3=C.Panel; corner(b,7)
 		local normal=icon(b,tab.id,9,8,C.TextSoft,C.Black)
 		local lit=icon(b,tab.id,9,8,C.Accent,C.Selected)
 		local title=text(b,tab.title,35,0,112,32,13,C.TextSoft,medium)
 		tabs[tab.id]={btn=b,off=normal,on=lit,title=title}
-		b.MouseEnter:Connect(function() if activeTab~=tab.id then b.BackgroundColor3=C.Panel end end)
-		b.MouseLeave:Connect(function() if activeTab~=tab.id then b.BackgroundColor3=C.Black end end)
+		b.MouseEnter:Connect(function()
+			if activeTab~=tab.id then ease(b,.12,{BackgroundTransparency=.2}) end
+		end)
+		b.MouseLeave:Connect(function() ease(b,.14,{BackgroundTransparency=1}) end)
 		navY=navY+37
 		local obj=scroll(body,"Page_"..tab.id,0,55,628,556)
 		obj.Visible=false; obj.ScrollBarImageTransparency=.28
@@ -1506,20 +1571,56 @@ do
 		page.obj.CanvasSize=off(0,math.max(y[1],y[2])-14)
 		page.count=count
 	end
-	toggleDrawer=function(value)
-		if not narrow then rail.Visible=true; curtain.Visible=false; return end
-		if value==nil then value=not rail.Visible end
-		rail.Visible,curtain.Visible=value,value
+	local drawerOpen=false
+	toggleDrawer=function(value,instant)
+		if value==nil then value=not drawerOpen end
+		if not narrow or instant then
+			cancelMotion(rail); cancelMotion(curtain)
+			drawerOpen=false
+			rail.Position,rail.Visible,curtain.Visible=off(1,1),not narrow,false
+			return
+		end
+		if value==drawerOpen then return end
+		drawerOpen=value
+		if value then
+			if not rail.Visible then
+				rail.Position=off(-28,1)
+				curtain.BackgroundTransparency=1
+			end
+			rail.Visible,curtain.Visible=true,true
+			ease(rail,.19,{Position=off(1,1)})
+			ease(curtain,.17,{BackgroundTransparency=.36})
+		else
+			ease(curtain,.11,{BackgroundTransparency=1})
+			ease(rail,.12,{Position=off(-28,1)},function()
+				if not drawerOpen then rail.Visible,curtain.Visible=false,false end
+			end)
+		end
 	end
 	local function display(id)
+		local changed=lastTab~=id
+		local transition=changed and lastTab~=nil and visible
+		if changed then
+			ease(focus,transition and .19 or 0,{Position=tabs[id].btn.Position})
+			local page=byId[id].obj
+			if transition then
+				cancelMotion(page)
+				page.Position=off(0,headerH+8)
+				ease(page,.18,{Position=off(0,headerH)})
+			end
+		end
+		lastTab=id
 		activeTab=id
 		for _,p in ipairs(pages) do
 			local on=p.id==id
 			p.obj.Visible=on
 			local t=tabs[p.id]
-			t.btn.BackgroundColor3=on and C.Selected or C.Black
+			if on and changed then ease(t.btn,0,{BackgroundTransparency=1}) end
 			t.off.Visible,t.on.Visible=not on,on
-			t.title.TextColor3=on and C.White or (p.count==0 and C.TextMuted or C.TextSoft)
+			local tint=on and C.White or (p.count==0 and C.TextMuted or C.TextSoft)
+			if changed or t.title.TextColor3~=tint then
+				ease(t.title,transition and .15 or 0,{TextColor3=tint})
+			end
 		end
 		noResults.Visible=(byId[id].count==0)
 	end
@@ -1556,7 +1657,11 @@ do
 	end
 	showSearch=function(on)
 		searchBar.Visible=on
+		searchButton.Visible=not on
 		if on then
+			cancelMotion(searchBar)
+			searchBar.Position=off(15,8)
+			ease(searchBar,.15,{Position=off(8,8)})
 			query:CaptureFocus()
 		else
 			query:ReleaseFocus()
@@ -1608,6 +1713,28 @@ do
 			filter()
 		end,179)
 	end)
+	-- Keep the final window anchor and the scale chosen by fit(), even on fast toggles.
+	animateVisibility=function(open)
+		cancelMotion(scaleObj)
+		root.Interactable=open
+		if open then
+			restoreButton.Visible=false
+			if not root.Visible then scaleObj.Scale=scale*.954 end
+			root.Visible=true
+			ease(scaleObj,.21,{Scale=scale})
+		else
+			stopDrag()
+			toggleDrawer(false,true)
+			showSearch(false)
+			ease(scaleObj,.11,{Scale=scale*.96},function()
+				if not visible then
+					root.Visible=false
+					restoreButton.Visible=true
+					scaleObj.Scale=scale
+				end
+			end)
+		end
+	end
 	local function fit()
 		local vp=gui.AbsoluteSize
 		if vp.X<1 or vp.Y<1 then return end
@@ -1617,30 +1744,38 @@ do
 		scale=math.min(1,math.max(.15,(vp.X-16)/width))
 		height=math.clamp(math.floor((vp.Y-16)/scale),227,WIN_H)
 		scale=math.max(.1,math.min(scale,(vp.Y-12)/height))
+		cancelMotion(scaleObj)
 		scaleObj.Scale=scale
+		root.Visible,restoreButton.Visible=visible,not visible
 		root.Size=off(width,height)
 		root.Position=UDim2.fromScale(.5,.5)
 		local panelW=width-(narrow and 0 or SIDE_W)-2
 		body.Position=off(narrow and 1 or SIDE_W+1,1)
 		body.Size=off(panelW,height-2)
-		head.Size=off(panelW,55)
+		headerH=narrow and 82 or 55
+		head.Size=off(panelW,headerH)
+		fruitHud.Position=narrow and off(math.floor((panelW-282)/2),45) or off(270,11)
+		rule.Position=off(10,headerH-1)
 		rule.Size=off(panelW-20,1)
 		rail.Size=off(168,height-2)
 		nav.Size=off(161,height-111)
 		foot.Position=off(9,height-57)
 		curtain.Size=off(width,height)
 		menuBtn.Visible=narrow
-		toggleDrawer(false)
+		toggleDrawer(false,true)
 		profile.Position=off(narrow and 46 or 11,13)
 		scope.Position=off(narrow and 186 or 160,13)
 		searchButton.Position=off(panelW-48,7)
-		searchBar.Size=off(panelW-16,38)
-		query.Size=off(panelW-70,38)
-		cancel.Position=off(panelW-55,1)
+		local searchW=narrow and panelW-16 or 243
+		searchBar.Size=off(searchW,38)
+		query.Size=off(searchW-54,38)
+		cancel.Position=off(searchW-39,1)
 		grip.Visible=not narrow
 		noResults.Size=off(panelW-20,44)
 		for _,p in ipairs(pages) do
-			p.obj.Size=off(panelW,height-57)
+			cancelMotion(p.obj)
+			p.obj.Position=off(0,headerH)
+			p.obj.Size=off(panelW,height-2-headerH)
 		end
 		filter()
 	end
@@ -1674,10 +1809,8 @@ do
 		elseif narrow and rail.Visible then toggleDrawer(false) end
 	end)
 	connect(gui:GetPropertyChangedSignal("AbsoluteSize"),fit)
-	root:GetPropertyChangedSignal("Visible"):Connect(function()
-		if not root.Visible then stopDrag(); toggleDrawer(false); showSearch(false) end
-	end)
 	fit()
+	root.Visible=false
 end
 
 --// Load saved UI settings (after all controls are built)
@@ -1723,8 +1856,7 @@ end
 
 setVisible = function(v)
 	visible = v and true or false
-	root.Visible = visible
-	restoreButton.Visible = not visible
+	animateVisibility(visible)
 	if visible then
 		saveMouseState()
 		if forceCursor then
@@ -3444,10 +3576,12 @@ local function updateFarmStatus(now)
 	local fruitCount = #groundFruits
 	local nextSpawn, interval = getNextFruitSpawnSeconds()
 	if fruitBarLabel then
+		local clock = formatTimer(nextSpawn)
+		paintFruitHeader(fruitCount,clock)
 		fruitBarLabel.Text = string.format(
 			"FRUITS ON MAP: %d  //  NEXT FRUIT SPAWN: %s  //  SPAWN EVERY %dm  //  AUTO FRUIT: %s",
 			fruitCount,
-			formatTimer(nextSpawn),
+			clock,
 			math.floor(interval / 60),
 			State["farm.autoFruit"] == true and "ON" or "OFF"
 		)
