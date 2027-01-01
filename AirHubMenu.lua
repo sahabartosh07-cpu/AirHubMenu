@@ -3859,7 +3859,7 @@ local function updateFarmStatus(now)
 	local nextSpawn, interval = getNextFruitSpawnSeconds()
 	if fruitBarLabel then
 		fruitBarLabel.Text = string.format(
-			"FRUITS: %d  //  NEXT: %s\nSPAWN EVERY %dm  //  AUTO FRUIT: %s",
+			"FRUITS: %d  //  NEXT: %s\nEVERY %dm  //  AUTO: %s",
 			fruitCount,
 			formatTimer(nextSpawn),
 			math.floor(interval / 60),
