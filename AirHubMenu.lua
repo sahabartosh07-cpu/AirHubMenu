@@ -31,7 +31,7 @@ end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VERSION = "2027.01.04-hook"
+local VERSION = "2027.01.05-hook"
 
 --// Environment
 
@@ -2701,6 +2701,85 @@ local netAttack = nil
 local netHit = nil
 local sendHitsFunc = nil
 local sendHitsResolveAt = 0
+local encRemote = nil
+local encRemoteId = nil
+local netSeed = nil
+local encResolveAt = 0
+
+local function resolveEncryptedNet()
+	if os.clock() < encResolveAt then
+		return
+	end
+	encResolveAt = os.clock() + 3
+	if netSeed == nil then
+		local modules = ReplicatedStorage:FindFirstChild("Modules")
+		local net = modules and modules:FindFirstChild("Net")
+		local seedRemote = net and net:FindFirstChild("seed")
+		if seedRemote and seedRemote:IsA("RemoteFunction") then
+			local ok, seed = pcall(function()
+				return seedRemote:InvokeServer()
+			end)
+			if ok and seed ~= nil then
+				netSeed = seed
+			end
+		end
+	end
+	if not encRemote or not encRemote.Parent then
+		encRemote = nil
+		encRemoteId = nil
+		for _, folderName in ipairs({ "Util", "Common", "Remotes", "Assets", "FX" }) do
+			local folder = ReplicatedStorage:FindFirstChild(folderName)
+			if folder then
+				for _, obj in ipairs(folder:GetChildren()) do
+					if obj:IsA("RemoteEvent") then
+						local id = obj:GetAttribute("Id")
+						if id ~= nil then
+							encRemote = obj
+							encRemoteId = id
+							break
+						end
+					end
+				end
+			end
+			if encRemote then
+				break
+			end
+		end
+		if not encRemote then
+			pcall(function()
+				for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+					if obj:IsA("RemoteEvent") then
+						local id = obj:GetAttribute("Id")
+						if id ~= nil then
+							encRemote = obj
+							encRemoteId = id
+							break
+						end
+					end
+				end
+			end)
+		end
+	end
+end
+
+local function encryptedRegisterHit(primaryPart, hits)
+	if not primaryPart or not hits or #hits == 0 then
+		return
+	end
+	if not encRemote or not encRemote.Parent or netSeed == nil then
+		resolveEncryptedNet()
+	end
+	if not encRemote or netSeed == nil then
+		return
+	end
+	pcall(function()
+		local encodedName = string.gsub("RE/RegisterHit", ".", function(ch)
+			return string.char(bit32.bxor(string.byte(ch), math.floor(workspace:GetServerTimeNow() / 10 % 10) + 1))
+		end)
+		local key = bit32.bxor(encRemoteId + 909090, netSeed * 2)
+		encRemote:FireServer(encodedName, key, primaryPart, hits)
+	end)
+end
 
 local function resolveSendHits()
 	if sendHitsFunc or os.clock() < sendHitsResolveAt then
@@ -3744,6 +3823,7 @@ end
 
 local function ensureCombat()
 	pcall(resolveSendHits)
+	pcall(resolveEncryptedNet)
 	if (not combatFramework or not combatController or not netAttack or not netHit or not farmState.hitId) and os.clock() >= farmState.combatResolveAt then
 		farmState.combatResolveAt = os.clock() + 1
 		pcall(resolveCombat)
@@ -3814,43 +3894,48 @@ local function performFastAttack(char, targets, radius)
 			combatController.hitboxMagnitude = math.max(tonumber(radius) or 60, 60)
 		end)
 	end
-	if sendHitsFunc then
-		local primaryPart = nil
-		local hits = {}
-		for _, t in ipairs(targets) do
-			local part = t.head or t.part
-			if part and part.Parent then
-				if not primaryPart then
-					primaryPart = part
-				end
-				hits[#hits + 1] = { t.model, part }
+	local primaryPart = nil
+	local hits = {}
+	for _, t in ipairs(targets) do
+		local part = t.head or t.part
+		if part and part.Parent then
+			if not primaryPart then
+				primaryPart = part
 			end
+			hits[#hits + 1] = { t.model, part }
 		end
-		if primaryPart and #hits > 0 then
+	end
+	if primaryPart and #hits > 0 then
+		if sendHitsFunc then
 			pcall(function()
 				sendHitsFunc(primaryPart, hits)
 			end)
 		end
-	end
-	if netAttack and netHit then
-		local hitId = farmState.hitId
-		local canCapture = hookmetamethod and getnamecallmethod and checkcaller and newcclosure
-		if not hitId and not canCapture then
-			hitId = HIT_DATA
-		end
-		if hitId then
+		-- Current Blox Fruits encrypts RegisterHit through a RemoteEvent with an "Id" attribute.
+		encryptedRegisterHit(primaryPart, hits)
+		if netAttack and netHit then
+			local hitId = farmState.hitId
+			local canCapture = hookmetamethod and getnamecallmethod and checkcaller and newcclosure
+			if not hitId and not canCapture then
+				hitId = HIT_DATA
+			end
 			farmState.combo = (farmState.combo % 4) + 1
 			local combo = farmState.combo
 			pcall(function()
 				netAttack:FireServer(0.4, combo)
 			end)
-			-- Send one RegisterHit per target with the real hitId (BF.lua style)
-			for _, t in ipairs(targets) do
-				local part = t.head or t.part
-				if part and part.Parent then
-					pcall(function()
-						netHit:FireServer(part, {}, nil, hitId)
-					end)
+			pcall(function()
+				netHit:FireServer(primaryPart, hits, nil, hitId)
+			end)
+			if hitId then
+				-- Per-target fallback with the real hitId (BF.lua style)
+				for _, t in ipairs(targets) do
+					local part = t.head or t.part
+					if part and part.Parent then
+						pcall(function()
+							netHit:FireServer(part, {}, nil, hitId)
+						end)
+					end
 				end
 			end
 		end
