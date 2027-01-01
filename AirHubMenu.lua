@@ -123,6 +123,7 @@ local setVisible
 local aimRunning = false
 local cancelLock
 local onMouseCursorToggle
+local scheduleSave
 
 local function onChange(id, value)
 	if id == "aimbot.enabled" and not value then
@@ -139,6 +140,105 @@ local function onChange(id, value)
 	if id == "crosshair.mouseCursor" and onMouseCursorToggle then
 		onMouseCursorToggle(value)
 	end
+	if scheduleSave then
+		scheduleSave()
+	end
+end
+
+--// Config persistence (auto-save / auto-load; works in executors with file API)
+
+local CONFIG_FILE = "AirHubMenu_config.txt"
+local hasFileApi = (type(writefile) == "function" and type(readfile) == "function")
+
+local function isColorValue(v)
+	return typeof(v) == "Color3" or (type(v) == "table" and v.R ~= nil and v.G ~= nil and v.B ~= nil)
+end
+
+local function serializeValue(v)
+	local t = type(v)
+	if t == "boolean" then
+		return v and "b:1" or "b:0"
+	elseif t == "number" then
+		return "n:" .. string.format("%.17g", v)
+	elseif t == "string" then
+		return "s:" .. v
+	elseif isColorValue(v) then
+		return string.format("c:%d,%d,%d", math.floor(v.R * 255 + 0.5), math.floor(v.G * 255 + 0.5), math.floor(v.B * 255 + 0.5))
+	end
+	return nil
+end
+
+local function deserializeValue(s)
+	local tag = string.sub(s, 1, 2)
+	local rest = string.sub(s, 3)
+	if tag == "b:" then
+		return rest == "1"
+	elseif tag == "n:" then
+		return tonumber(rest)
+	elseif tag == "s:" then
+		return rest
+	elseif tag == "c:" then
+		local r, g, b = string.match(rest, "(%d+),(%d+),(%d+)")
+		if r and g and b then
+			return Color3.fromRGB(tonumber(r), tonumber(g), tonumber(b))
+		end
+	end
+	return nil
+end
+
+local function saveConfig()
+	if not hasFileApi then
+		return
+	end
+	local lines = {}
+	for id, value in pairs(State) do
+		local encoded = serializeValue(value)
+		if encoded then
+			lines[#lines + 1] = tostring(id) .. "=" .. encoded
+		end
+	end
+	table.sort(lines)
+	pcall(writefile, CONFIG_FILE, table.concat(lines, "\n"))
+end
+
+local saveScheduled = false
+function scheduleSave()
+	if not hasFileApi or saveScheduled then
+		return
+	end
+	saveScheduled = true
+	task.delay(0.5, function()
+		saveScheduled = false
+		saveConfig()
+	end)
+end
+
+local function loadConfig()
+	if not hasFileApi then
+		return false
+	end
+	local ok, data = pcall(readfile, CONFIG_FILE)
+	if not ok or type(data) ~= "string" or data == "" then
+		return false
+	end
+	local loaded = false
+	for line in string.gmatch(data, "[^\r\n]+") do
+		local id, encoded = string.match(line, "^([^=]+)=(.+)$")
+		if id and encoded then
+			local value = deserializeValue(encoded)
+			if value ~= nil then
+				local setter = Setters[id]
+				if setter then
+					setter(value)
+					loaded = true
+				elseif State[id] ~= nil then
+					State[id] = value
+					loaded = true
+				end
+			end
+		end
+	end
+	return loaded
 end
 
 --// Mouse cursor (kept visible and unlocked while the menu is open)
@@ -1052,6 +1152,9 @@ local MENU = {
 					Dropdown("aimbot.lockPart", "Lock Part", LOCK_PARTS, "Head"),
 					Textbox("aimbot.hotkey", "Hotkey", "MouseButton2"),
 					Slider("aimbot.sensitivity", "Sensitivity", 0, 1, 0, 2),
+					Toggle("aimbot.prediction", "Prediction", false),
+					Slider("aimbot.predictionSpeed", "Prediction Speed", 100, 5000, 800, 0),
+					Slider("aimbot.predictionPing", "Prediction Ping", 0, 0.5, 0.05, 2),
 				} },
 				{ title = "Checks", controls = {
 					Toggle("aimbot.teamCheck", "Team Check", false),
@@ -1545,6 +1648,9 @@ end
 
 selectTab(MENU[1].id)
 
+-- Auto-load previously saved settings (if the config file exists)
+local configLoaded = loadConfig()
+
 --// Visual layer (ScreenGui based - works in Studio and in executors)
 
 local visualGui = create("ScreenGui", {
@@ -1947,10 +2053,26 @@ local function updateAim(cam, mouse, vp)
 	end
 
 	if aimLocked and aimLocked.Character then
-		local part = aimLocked.Character:FindFirstChild(lockPart)
+		local char = aimLocked.Character
+		local part = char:FindFirstChild(lockPart)
 		if part then
+			-- Prediction (lead): aim at where the target will be after the
+			-- projectile travel time + ping compensation.
+			local aimPos = part.Position
+			if State["aimbot.prediction"] then
+				local root = char:FindFirstChild("HumanoidRootPart")
+				local velocity = root and root.AssemblyLinearVelocity or Vector3.zero
+				if velocity.Magnitude > 0.5 then
+					local dist = (part.Position - cam.CFrame.Position).Magnitude
+					local speed = math.max(State["aimbot.predictionSpeed"] or 800, 1)
+					local ping = State["aimbot.predictionPing"] or 0
+					local lead = dist / speed + ping
+					aimPos = part.Position + velocity * lead
+				end
+			end
+
 			if State["aimbot.thirdPerson"] and mousemoverel then
-				local vec = cam:WorldToViewportPoint(part.Position)
+				local vec = cam:WorldToViewportPoint(aimPos)
 				mousemoverel((vec.X - mouse.X) * State["aimbot.thirdPersonSensitivity"], (vec.Y - mouse.Y) * State["aimbot.thirdPersonSensitivity"])
 			else
 				local sens = State["aimbot.sensitivity"]
@@ -1961,11 +2083,11 @@ local function updateAim(cam, mouse, vp)
 						end)
 					end
 					aimTween = TweenService:Create(cam, TweenInfo.new(sens, Enum.EasingStyle.Sine, Enum.EasingDirection.Out), {
-						CFrame = CFrame.new(cam.CFrame.Position, part.Position),
+						CFrame = CFrame.new(cam.CFrame.Position, aimPos),
 					})
 					aimTween:Play()
 				else
-					cam.CFrame = CFrame.new(cam.CFrame.Position, part.Position)
+					cam.CFrame = CFrame.new(cam.CFrame.Position, aimPos)
 				end
 				UserInputService.MouseDeltaSensitivity = 0
 			end
@@ -2400,6 +2522,9 @@ Actions.reset = function()
 	if visible then
 		forceCursorVisible()
 	end
+	if scheduleSave then
+		scheduleSave()
+	end
 end
 
 Actions.restart = function()
@@ -2526,16 +2651,20 @@ RunService:BindToRenderStep("AirHubUI_Cursor", Enum.RenderPriority.Last.Value, f
 	end
 end)
 
--- Sync the "Mouse Cursor" toggle with the current cursor state, then remember
--- the game's mouse state and show the cursor (menu starts open).
+-- Sync the "Mouse Cursor" toggle with the current cursor state (unless a saved
+-- config was loaded), then remember the game's mouse state and show the cursor
+-- (menu starts open).
 do
-	local initialCursor = UserInputService.MouseIconEnabled
-	State["crosshair.mouseCursor"] = initialCursor
-	if Setters["crosshair.mouseCursor"] then
-		Setters["crosshair.mouseCursor"](initialCursor)
+	if not configLoaded or State["crosshair.mouseCursor"] == nil then
+		local initialCursor = UserInputService.MouseIconEnabled
+		State["crosshair.mouseCursor"] = initialCursor
+		if Setters["crosshair.mouseCursor"] then
+			Setters["crosshair.mouseCursor"](initialCursor)
+		end
 	end
 end
 saveMouseState()
+savedMouseIcon = State["crosshair.mouseCursor"] == true
 forceCursorVisible()
 
 connect(UserInputService.InputBegan, function(input, gameProcessed)
@@ -2550,6 +2679,7 @@ end)
 --// Unload / API
 
 local function destroy()
+	pcall(saveConfig) -- flush the latest settings to disk before unloading
 	closePopup()
 	cancelLock()
 	aimRunning = false
