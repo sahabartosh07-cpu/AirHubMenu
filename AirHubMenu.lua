@@ -8,13 +8,16 @@
 
 	Functions are wired up to the State table: Aimbot (incl. Silent Aim),
 	ESP/Boxes/Chams/Tracers/Head Dots/Health Bar, Crosshair, the Rivals tab
-	(Wallbang: shoot through walls) and the Functions tab buttons all work.
+	(Wallbang via silent teleport, No Spread, Spinbot) and the Functions tab
+	buttons all work.
 	Visuals are rendered with a ScreenGui layer, so the script works both in
 	Roblox Studio and in executors.
 
 	Toggle menu: Right Shift
 	Unload:      getgenv().AirHubUI.Destroy()
 ]]
+
+local AIRHUB_VERSION = "2027.01.01-rivals-v3"
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -41,6 +44,8 @@ end
 if type(env.AirHubUI) == "table" and type(env.AirHubUI.Destroy) == "function" then
 	pcall(env.AirHubUI.Destroy)
 end
+
+print("[AirHubMenu] build " .. AIRHUB_VERSION .. " loaded")
 
 --// Theme (LianFlow palette)
 
@@ -1295,11 +1300,9 @@ local MENU = {
 		group = "Rivals",
 		columns = {
 			{
-				{ title = "Wallbang", controls = {
+				{ title = "Wallbang (Silent Teleport)", controls = {
 					Toggle("rivals.wallbang", "Enabled", false),
-					Toggle("rivals.aimThroughWalls", "Aim Through Walls", true),
 					Toggle("rivals.autoFire", "Auto Fire", true),
-					Toggle("rivals.raycastBypass", "Raycast Bypass", true),
 					Slider("rivals.fireRate", "Fire Rate (ms)", 30, 1000, 100, 0),
 					Slider("rivals.fov", "FOV", 20, 600, 250, 0),
 					Slider("rivals.maxDistance", "Max Distance", 50, 2000, 1000, 0),
@@ -1313,8 +1316,16 @@ local MENU = {
 				{ title = "Target", controls = {
 					Dropdown("rivals.lockPart", "Lock Part", LOCK_PARTS, "Head"),
 				} },
+				{ title = "Weapon", controls = {
+					Toggle("rivals.noSpread", "No Spread", false),
+					Note("Removes weapon spread and aim spread."),
+				} },
+				{ title = "Spinbot", controls = {
+					Toggle("rivals.spinbot", "Enabled", false),
+					Slider("rivals.spinSpeed", "Spin Speed (deg/s)", 90, 3600, 720, 0),
+				} },
 				{ title = "Info", controls = {
-					Note("Wallbang: auto-aims and fires at enemies behind walls."),
+					Note("Wallbang: silently teleports, shoots and returns in one frame."),
 					Note("Silent Aim is in Aimbot. Auto Fire works with it too."),
 				} },
 			},
@@ -1332,6 +1343,7 @@ local MENU = {
 					Button("functions.exit", "Exit", "exit"),
 					Button("functions.copy", "Copy Script Page", "copy"),
 					Note("Changes are applied instantly. Right Shift toggles the menu."),
+					Note("Build: " .. AIRHUB_VERSION),
 				} },
 			},
 		},
@@ -2074,7 +2086,7 @@ local function updateAim(cam, mouse, vp)
 
 	local lockPart = State["aimbot.lockPart"] or "Head"
 	local required = State["aimbot.fovEnabled"] and State["aimbot.fovAmount"] or 2000
-	local ignoreWalls = State["rivals.wallbang"] and State["rivals.aimThroughWalls"]
+	local ignoreWalls = State["rivals.wallbang"] == true
 	local wallCheckOn = State["aimbot.wallCheck"] == true and not ignoreWalls
 
 	if not aimLocked then
@@ -2199,46 +2211,30 @@ local function updateFovCircle(mouse)
 	end
 end
 
---// Rivals: Wallbang + Silent Aim (shoot through walls / redirect shots)
+--// Rivals: Wallbang (silent teleport) + Silent Aim + No Spread + Spinbot
+--
+-- Nothing here installs global metamethod hooks (__namecall) or uses
+-- hookfunction. The only game function that gets wrapped is the Gun module's
+-- StartShooting (a plain table field assignment, restored on destroy/unload).
+-- Wallbang teleports the local character next to the target only for the
+-- duration of one shot and restores it immediately in the same call.
 
 local wallbangTarget = nil -- { player, character, part }
 local wallbangLastFire = -math.huge
-local wallbangNextHookAttempt = 0
-local wallbangHooksBusy = false
-local wallbangHooksWanted = false
-local wallbangUtilityHooked = false
-local wallbangNamecallHooked = false
-local wallbangOriginalUtilRaycast = nil
-local wallbangOldNamecall = nil
 local wallbangMouseDown = false
-local wallbangGunHooked = false
-local wallbangOrigGunStartShooting = nil
-local wallbangShotDepth = 0
 
--- Rivals modules (resolved lazily while Wallbang / Silent Aim is enabled)
-local rivalsUtil = nil
-local rivalsCons = nil
-local rivalsElib = nil
-local rivalsFctrl = nil
-local rivalsUseRem = nil
-local rivalsGun = nil
-
--- Shot-scoped hooks: raycasts and camera data are only altered while a weapon
--- shot is actually being computed (inside Gun.StartShooting / our fire call).
--- This keeps CameraController and every other game system untouched.
-local function inRivalsShot()
-	return wallbangShotDepth > 0
-end
-
-local function runInRivalsShot(fn)
-	wallbangShotDepth = wallbangShotDepth + 1
-	local res = table.pack(pcall(fn))
-	wallbangShotDepth = math.max(wallbangShotDepth - 1, 0)
-	if not res[1] then
-		error(res[2], 0)
-	end
-	return table.unpack(res, 2, res.n)
-end
+-- Rivals modules (resolved lazily while a Rivals feature is enabled)
+local rivals = {
+	util = nil,
+	cons = nil,
+	elib = nil,
+	fctrl = nil,
+	useRem = nil,
+	gun = nil,
+	nextResolve = 0,
+	gunWrapper = nil,
+	gunOriginal = nil,
+}
 
 local function silentAimActive()
 	return State["aimbot.enabled"] == true
@@ -2260,56 +2256,52 @@ local function getSilentTarget()
 	return nil
 end
 
-local function wallbangBypassActive()
-	if not wallbangHooksWanted or State["rivals.wallbang"] ~= true or State["rivals.raycastBypass"] ~= true then
-		return false
-	end
-	local tgt = wallbangTarget
-	return tgt ~= nil and tgt.character ~= nil and tgt.part ~= nil and tgt.character.Parent ~= nil and tgt.part.Parent ~= nil
-end
-
--- Returns the target shots should be redirected to and whether the redirect is
--- silent (no direction check: the camera is not pointing at the target).
-local function getShotTarget()
-	local silent = getSilentTarget()
-	if silent then
-		return silent, true
-	end
-	if wallbangBypassActive() then
-		-- When "Aim Through Walls" is on the camera is steered to the target, so
-		-- no direction gate is needed (this also makes auto-fire reliable while
-		-- the camera smoothing is still converging).
-		return wallbangTarget, State["rivals.aimThroughWalls"] == true
-	end
-	return nil, false
-end
-
 local function getCharacterFromPart(inst)
 	local node = inst
 	for _ = 1, 6 do
 		if not node or node == workspace then
 			break
 		end
-		if node:FindFirstChildOfClass("Humanoid") then
+		local ok, hum = pcall(function()
+			return node:FindFirstChildOfClass("Humanoid")
+		end)
+		if ok and hum then
 			return node
 		end
-		node = node.Parent
+		local okP, parent = pcall(function()
+			return node.Parent
+		end)
+		node = okP and parent or nil
 	end
 	return nil
 end
 
-local function wallbangIsLocalOrigin(origin)
-	local char = LocalPlayer.Character
+local function getCharRoot(char)
 	if not char then
-		return false
+		return nil
 	end
-	local head = char:FindFirstChild("Head")
 	local root = char:FindFirstChild("HumanoidRootPart")
-	local cam = workspace.CurrentCamera
-	local function near(pos)
-		return pos ~= nil and (origin - pos).Magnitude <= 25
+	if root then
+		return root
 	end
-	return near(head and head.Position) or near(root and root.Position) or (cam ~= nil and near(cam.CFrame.Position))
+	local ok, primary = pcall(function()
+		return char.PrimaryPart
+	end)
+	if ok then
+		return primary
+	end
+	return nil
+end
+
+local function getEyePos(char, root)
+	local head = char and char:FindFirstChild("Head")
+	if head then
+		return head.Position
+	end
+	if root then
+		return root.Position + Vector3.new(0, 1.5, 0)
+	end
+	return nil
 end
 
 local function tryRequire(inst)
@@ -2326,40 +2318,53 @@ end
 local function resolveRivalsModules()
 	local mods = ReplicatedStorage:FindFirstChild("Modules")
 	if mods then
-		if not rivalsUtil then
-			rivalsUtil = tryRequire(mods:FindFirstChild("Utility"))
+		if not rivals.util then
+			rivals.util = tryRequire(mods:FindFirstChild("Utility"))
 		end
-		if not rivalsCons then
-			rivalsCons = tryRequire(mods:FindFirstChild("CONSTANTS"))
+		if not rivals.cons then
+			rivals.cons = tryRequire(mods:FindFirstChild("CONSTANTS"))
 		end
-		if not rivalsElib then
-			rivalsElib = tryRequire(mods:FindFirstChild("EnumLibrary"))
+		if not rivals.elib then
+			rivals.elib = tryRequire(mods:FindFirstChild("EnumLibrary"))
 		end
 	end
 	local psc = LocalPlayer:FindFirstChild("PlayerScripts")
-	if not rivalsGun and psc then
+	if not rivals.gun and psc then
 		local pmods = psc:FindFirstChild("Modules")
 		local itemTypes = pmods and pmods:FindFirstChild("ItemTypes")
 		if itemTypes then
-			rivalsGun = tryRequire(itemTypes:FindFirstChild("Gun"))
+			rivals.gun = tryRequire(itemTypes:FindFirstChild("Gun"))
 		end
 	end
 	local ctrls = psc and psc:FindFirstChild("Controllers")
 	local fcInst = ctrls and ctrls:FindFirstChild("FighterController")
-	if fcInst and not rivalsFctrl then
-		rivalsFctrl = tryRequire(fcInst)
+	if fcInst and not rivals.fctrl then
+		rivals.fctrl = tryRequire(fcInst)
 	end
 	local rems = ReplicatedStorage:FindFirstChild("Remotes")
 	local repl = rems and rems:FindFirstChild("Replication")
 	local fighter = repl and repl:FindFirstChild("Fighter")
 	local useItem = fighter and fighter:FindFirstChild("UseItem")
 	if useItem then
-		rivalsUseRem = useItem
+		rivals.useRem = useItem
 	end
 end
 
+local function ensureRivalsModules()
+	if rivals.util and rivals.fctrl and rivals.gun then
+		return true
+	end
+	local now = os.clock()
+	if now < rivals.nextResolve then
+		return false
+	end
+	rivals.nextResolve = now + 1
+	pcall(resolveRivalsModules)
+	return rivals.util ~= nil
+end
+
 local function getLocalFighter()
-	local fctrl = rivalsFctrl
+	local fctrl = rivals.fctrl
 	if not fctrl then
 		return nil
 	end
@@ -2378,10 +2383,11 @@ end
 
 -- Builds the same encoded camera/shot data Rivals weapons send to the server:
 --   [0] = origin CFrame, [1] = look CFrame, [2] = hit instance, [3] = hit CFrame
--- The raycast is done with an Include filter containing only the target's
--- character, so walls between the shooter and the target are ignored.
+-- The raycast uses an Include filter containing only the target's character,
+-- so walls between the shooter and the target are ignored.
 local function buildAimCameraData(lf, tgt, offCf, rawCf)
-	if not rivalsUtil or type(rivalsUtil.Raycast) ~= "function" then
+	local util = rivals.util
+	if not util or type(util.Raycast) ~= "function" then
 		return nil
 	end
 	local char = tgt.character
@@ -2391,7 +2397,7 @@ local function buildAimCameraData(lf, tgt, offCf, rawCf)
 	end
 	local hd = char:FindFirstChild("Head") or part
 	local rt = char:FindFirstChild("HumanoidRootPart") or part
-	local aPos = hd and hd.Position or (rt and rt.Position)
+	local aPos = (hd and hd.Position) or (rt and rt.Position)
 	if not aPos then
 		return nil
 	end
@@ -2422,9 +2428,9 @@ local function buildAimCameraData(lf, tgt, offCf, rawCf)
 		table.insert(wl, rt)
 	end
 
-	local maxD = (rivalsCons and tonumber(rivalsCons.MAX_RAYCAST_DISTANCE)) or 1000
+	local maxD = (rivals.cons and tonumber(rivals.cons.MAX_RAYCAST_DISTANCE)) or 1000
 	local okRay, ray = pcall(function()
-		return rivalsUtil:Raycast(oPos, oPos + lCf.LookVector * maxD, maxD, wl, Enum.RaycastFilterType.Include)
+		return util:Raycast(oPos, oPos + lCf.LookVector * maxD, maxD, wl, Enum.RaycastFilterType.Include)
 	end)
 	if not okRay then
 		return nil
@@ -2445,12 +2451,12 @@ local function buildAimCameraData(lf, tgt, offCf, rawCf)
 		[utf8.char(3)] = rCf,
 	}
 	if not rawCf then
-		if type(rivalsUtil.EncodeCFrame) ~= "function" then
+		if type(util.EncodeCFrame) ~= "function" then
 			return nil
 		end
 		for _, k in ipairs({ utf8.char(0), utf8.char(1), utf8.char(3) }) do
 			if dat[k] then
-				local okEnc, enc = pcall(rivalsUtil.EncodeCFrame, rivalsUtil, dat[k])
+				local okEnc, enc = pcall(util.EncodeCFrame, util, dat[k])
 				if not okEnc then
 					return nil
 				end
@@ -2461,8 +2467,344 @@ local function buildAimCameraData(lf, tgt, offCf, rawCf)
 	return dat, ray, oPos, hPos
 end
 
--- Makes the weapon think its cooldown is over so the Fire Rate slider (and
--- not the weapon's own cooldown) controls the auto-fire speed.
+-- Rewrites a shot packet to aim at the target while keeping the exact format
+-- (encoded tables or raw CFrames) and any extra return values.
+local function rewriteCameraData(lf, tgt, data)
+	if type(data) ~= "table" or not tgt or not tgt.part or not tgt.part.Parent then
+		return nil
+	end
+	local k0, k1, k2, k3 = utf8.char(0), utf8.char(1), utf8.char(2), utf8.char(3)
+	local v0, v1 = data[k0], data[k1]
+	local encoded = type(v0) == "table" or type(v1) == "table"
+	local util = rivals.util
+	local decode = util and util.DecodeCFrame
+	local encode = util and util.EncodeCFrame
+	local cf0, cf1
+	if typeof(v0) == "CFrame" then
+		cf0 = v0
+	elseif type(v0) == "table" and type(decode) == "function" then
+		local ok, cf = pcall(decode, util, v0)
+		if ok and typeof(cf) == "CFrame" then
+			cf0 = cf
+		end
+	end
+	if typeof(v1) == "CFrame" then
+		cf1 = v1
+	elseif type(v1) == "table" and type(decode) == "function" then
+		local ok, cf = pcall(decode, util, v1)
+		if ok and typeof(cf) == "CFrame" then
+			cf1 = cf
+		end
+	end
+
+	local okPos, aimPos = pcall(function()
+		return tgt.part.Position
+	end)
+	if not okPos or aimPos == nil then
+		return nil
+	end
+	if cf0 and cf1 then
+		local out = table.clone(data)
+		local aim0 = CFrame.lookAt(cf0.Position, aimPos)
+		local aim1 = CFrame.lookAt(cf1.Position, aimPos)
+		if encoded then
+			if type(encode) ~= "function" then
+				return nil
+			end
+			local okE0, enc0 = pcall(encode, util, aim0)
+			local okE1, enc1 = pcall(encode, util, aim1)
+			if not (okE0 and okE1 and enc0 ~= nil and enc1 ~= nil) then
+				return nil
+			end
+			out[k0] = enc0
+			out[k1] = enc1
+		else
+			out[k0] = aim0
+			out[k1] = aim1
+		end
+		out[k2] = tgt.part
+		local offCf = tgt.part.CFrame:ToObjectSpace(CFrame.new(aimPos))
+		if encoded then
+			local okE3, enc3 = pcall(encode, util, offCf)
+			if okE3 then
+				out[k3] = enc3
+			else
+				out[k3] = nil
+			end
+		else
+			out[k3] = offCf
+		end
+		return out
+	end
+
+	-- Fallback when the original packet cannot be decoded: build a complete
+	-- packet in the same encoding the game used.
+	local ok, dat = pcall(buildAimCameraData, lf, tgt, nil, not encoded)
+	if ok and type(dat) == "table" then
+		return dat
+	end
+	return nil
+end
+
+--// Wallbang: silent teleport
+
+-- True when the target can be hit from `origin` without anything in between.
+local function isShotClear(origin, tgt)
+	local part = tgt and tgt.part
+	local char = tgt and tgt.character
+	if not origin or not part or not part.Parent then
+		return false
+	end
+	local okDir, dir = pcall(function()
+		return part.Position - origin
+	end)
+	if not okDir or typeof(dir) ~= "Vector3" then
+		return false
+	end
+	local dist = dir.Magnitude
+	if dist < 0.5 then
+		return true
+	end
+	-- Real geometry check (the target's character is NOT whitelisted, so any
+	-- wall between shooter and target shows up as the hit instance).
+	local okCast, hit = pcall(function()
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		params.FilterDescendantsInstances = { LocalPlayer.Character }
+		params.IgnoreWater = true
+		return workspace:Raycast(origin, dir, params)
+	end)
+	if okCast then
+		if hit == nil then
+			return true
+		end
+		return getCharacterFromPart(hit.Instance) == char
+	end
+	-- Fallback for executors without Workspace:Raycast access.
+	if rivals.util and type(rivals.util.Raycast) == "function" then
+		local okU, ray = pcall(function()
+			local wl = {}
+			if LocalPlayer.Character then
+				wl = { LocalPlayer.Character }
+			end
+			return rivals.util:Raycast(origin, origin + dir, dist, wl, Enum.RaycastFilterType.Exclude)
+		end)
+		if okU and ray and ray.Instance then
+			return getCharacterFromPart(ray.Instance) == char
+		end
+	end
+	return false
+end
+
+-- True when the teleport eye position is not embedded in a wall/obstacle.
+local function isSpotClear(eyePos, tgt)
+	local part = tgt and tgt.part
+	local char = tgt and tgt.character
+	if not part or not part.Parent then
+		return false
+	end
+	local ok, blocked = pcall(function()
+		local delta = eyePos - part.Position
+		local dist = delta.Magnitude
+		if dist < 1 then
+			return false
+		end
+		local params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local wl = {}
+		if LocalPlayer.Character then
+			table.insert(wl, LocalPlayer.Character)
+		end
+		if char then
+			table.insert(wl, char)
+		end
+		params.FilterDescendantsInstances = wl
+		params.IgnoreWater = true
+		local hit = workspace:Raycast(part.Position, delta, params)
+		if hit and hit.Distance and hit.Distance < dist - 0.5 then
+			return true
+		end
+		return false
+	end)
+	if not ok then
+		return true
+	end
+	return not blocked
+end
+
+-- Finds a spot next to the target that has a clear line of sight to it.
+local function findTeleportCFrame(tgt)
+	local localChar = LocalPlayer.Character
+	local root = getCharRoot(localChar)
+	if not localChar or not root or not root.Parent or not tgt or not tgt.part or not tgt.part.Parent then
+		return nil
+	end
+	local okPos, targetPos = pcall(function()
+		return tgt.part.Position
+	end)
+	if not okPos or typeof(targetPos) ~= "Vector3" then
+		return nil
+	end
+	local tRoot = tgt.character and getCharRoot(tgt.character)
+	local tRootPos = tRoot and tRoot.Position
+	local baseY = (tRootPos and tRootPos.Y) or (targetPos.Y - 1.5)
+	local eyeOffset = 1.5
+	local lHead = localChar:FindFirstChild("Head")
+	if lHead then
+		pcall(function()
+			eyeOffset = math.clamp(lHead.Position.Y - root.Position.Y, 0.5, 4)
+		end)
+	end
+	local curPos = root.Position
+	local dx, dz = curPos.X - targetPos.X, curPos.Z - targetPos.Z
+	local flat = math.sqrt(dx * dx + dz * dz)
+	if flat < 0.01 then
+		local cam = workspace.CurrentCamera
+		local lv = (cam and cam.CFrame.LookVector) or Vector3.new(0, 0, -1)
+		dx, dz = -lv.X, -lv.Z
+		flat = math.sqrt(dx * dx + dz * dz)
+	end
+	if flat < 0.01 then
+		dx, dz, flat = 0, 1, 1
+	end
+	dx, dz = dx / flat, dz / flat
+
+	local dists = { 4.5, 3.5, 6, 8 }
+	local angles = { 0, 45, -45, 90, -90, 135, -135, 180 }
+	for _, d in ipairs(dists) do
+		for _, ang in ipairs(angles) do
+			local rad = math.rad(ang)
+			local cs, sn = math.cos(rad), math.sin(rad)
+			local ox = dx * cs - dz * sn
+			local oz = dx * sn + dz * cs
+			local candPos = Vector3.new(targetPos.X + ox * d, baseY, targetPos.Z + oz * d)
+			local eyePos = candPos + Vector3.new(0, eyeOffset, 0)
+			if isShotClear(eyePos, tgt) and isSpotClear(eyePos, tgt) then
+				return CFrame.new(candPos, Vector3.new(targetPos.X, eyePos.Y, targetPos.Z)), candPos
+			end
+		end
+	end
+	return nil
+end
+
+-- Moves the local character to the teleport spot (all parts immediately) and
+-- remembers everything needed to put it back.
+local function beginSilentTeleport(tgt)
+	local localChar = LocalPlayer.Character
+	local root = getCharRoot(localChar)
+	if not localChar or not root or not root.Parent then
+		return nil
+	end
+	local tpCF, tpPos = findTeleportCFrame(tgt)
+	if not tpCF then
+		return nil
+	end
+	local saved = {
+		char = localChar,
+		root = root,
+		cf = root.CFrame,
+		pivot = nil,
+		lv = nil,
+		av = nil,
+		active = false,
+	}
+	pcall(function()
+		saved.lv = root.AssemblyLinearVelocity
+	end)
+	pcall(function()
+		saved.av = root.AssemblyAngularVelocity
+	end)
+	local moved = false
+	local okPivot = pcall(function()
+		if type(localChar.GetPivot) == "function" and type(localChar.PivotTo) == "function" then
+			saved.pivot = localChar:GetPivot()
+		end
+	end)
+	if okPivot and saved.pivot then
+		local delta = tpPos - root.Position
+		local okMove, res = pcall(function()
+			return localChar:PivotTo(saved.pivot + delta)
+		end)
+		moved = okMove and res ~= false
+	end
+	if not moved then
+		moved = pcall(function()
+			root.CFrame = tpCF
+		end)
+	end
+	if not moved then
+		return nil
+	end
+	saved.active = true
+	return saved
+end
+
+local function endSilentTeleport(saved)
+	if not saved or not saved.active then
+		return
+	end
+	saved.active = false
+	local char, root = saved.char, saved.root
+	if not char or not root or not root.Parent then
+		return
+	end
+	local restored = false
+	if saved.pivot then
+		local okR = pcall(function()
+			char:PivotTo(saved.pivot)
+		end)
+		restored = okR
+	end
+	if not restored and saved.cf then
+		pcall(function()
+			root.CFrame = saved.cf
+		end)
+	end
+	if saved.lv then
+		pcall(function()
+			root.AssemblyLinearVelocity = saved.lv
+		end)
+	end
+	if saved.av then
+		pcall(function()
+			root.AssemblyAngularVelocity = saved.av
+		end)
+	end
+end
+
+local function wallbangTeleportNeeded(tgt)
+	if State["rivals.wallbang"] ~= true or not tgt or not tgt.part or not tgt.part.Parent then
+		return false
+	end
+	local localChar = LocalPlayer.Character
+	local root = getCharRoot(localChar)
+	local cam = workspace.CurrentCamera
+	local eye = getEyePos(localChar, root) or (cam and cam.CFrame.Position)
+	if not eye then
+		return false
+	end
+	local clear = isShotClear(eye, tgt)
+	return not clear
+end
+
+local function wallbangActive()
+	local tgt = wallbangTarget
+	return State["rivals.wallbang"] == true and tgt ~= nil and tgt.character ~= nil and tgt.part ~= nil and tgt.part.Parent ~= nil
+end
+
+local function getShotTarget()
+	local silent = getSilentTarget()
+	if silent then
+		return silent
+	end
+	if wallbangActive() then
+		return wallbangTarget
+	end
+	return nil
+end
+
+--// Fire rate / equipped weapon helpers
+
 local function setFastCooldown(eq)
 	if not eq then
 		return
@@ -2507,110 +2849,102 @@ local function getEquippedGun(lf)
 	return nil
 end
 
--- Rewrites the shot packet returned by the game's GetCameraData so it aims at
--- the target while keeping the exact format (encoded tables or raw CFrames)
--- and any extra return values produced by the game.
-local function rewriteCameraData(lf, tgt, data)
-	if type(data) ~= "table" or not tgt or not tgt.part or not tgt.part.Parent then
-		return nil
-	end
-	local k0, k1, k2, k3 = utf8.char(0), utf8.char(1), utf8.char(2), utf8.char(3)
-	local v0, v1 = data[k0], data[k1]
-	local encoded = type(v0) == "table" or type(v1) == "table"
-	local util = rivalsUtil
-	local decode = util and util.DecodeCFrame
-	local encode = util and util.EncodeCFrame
-	local cf0, cf1
-	if typeof(v0) == "CFrame" then
-		cf0 = v0
-	elseif type(v0) == "table" and type(decode) == "function" then
-		local ok, cf = pcall(decode, util, v0)
-		if ok and typeof(cf) == "CFrame" then
-			cf0 = cf
-		end
-	end
-	if typeof(v1) == "CFrame" then
-		cf1 = v1
-	elseif type(v1) == "table" and type(decode) == "function" then
-		local ok, cf = pcall(decode, util, v1)
-		if ok and typeof(cf) == "CFrame" then
-			cf1 = cf
-		end
-	end
+--// Gun.StartShooting wrapper (plain table assignment; no hookfunction)
 
-	local aimPos = tgt.part.Position
-	if cf0 and cf1 then
-		local out = table.clone(data)
-		local aim0 = CFrame.lookAt(cf0.Position, aimPos)
-		local aim1 = CFrame.lookAt(cf1.Position, aimPos)
-		if encoded then
-			if type(encode) ~= "function" then
-				return nil
-			end
-			local okE0, enc0 = pcall(encode, util, aim0)
-			local okE1, enc1 = pcall(encode, util, aim1)
-			if not (okE0 and okE1 and enc0 ~= nil and enc1 ~= nil) then
-				return nil
-			end
-			out[k0] = enc0
-			out[k1] = enc1
-		else
-			out[k0] = aim0
-			out[k1] = aim1
-		end
-		out[k2] = tgt.part
-		local offCf = tgt.part.CFrame:ToObjectSpace(CFrame.new(aimPos))
-		if encoded then
-			local okE3, enc3 = pcall(encode, util, offCf)
-			if okE3 then
-				out[k3] = enc3
-			else
-				out[k3] = nil
-			end
-		else
-			out[k3] = offCf
-		end
-		return out
+-- Replaces the shot payload in the results returned by Gun.StartShooting.
+local function rewriteGunResults(rets, tgt, lf)
+	if not rets or not tgt or not tgt.part or not tgt.part.Parent then
+		return
 	end
-
-	-- Fallback when the original packet cannot be decoded: build a complete
-	-- packet in the same encoding the game used.
-	local ok, dat = pcall(buildAimCameraData, lf, tgt, nil, not encoded)
-	if ok and type(dat) == "table" then
-		return dat
+	local idx = nil
+	if rets[1] == true and rets[2] == "StartShooting" then
+		idx = 3
+	else
+		for i = 3, rets.n or #rets do
+			local v = rets[i]
+			if type(v) == "table" and (v[utf8.char(0)] ~= nil or v[utf8.char(1)] ~= nil) then
+				idx = i
+				break
+			end
+		end
 	end
-	return nil
+	if not idx then
+		return
+	end
+	local newData = nil
+	if type(rets[idx]) == "table" then
+		local okR, d = pcall(rewriteCameraData, lf, tgt, rets[idx])
+		if okR and d then
+			newData = d
+		end
+	end
+	if not newData then
+		local okB, d = pcall(buildAimCameraData, lf, tgt, nil, false)
+		if okB and type(d) == "table" then
+			newData = d
+		end
+	end
+	if newData then
+		rets[idx] = newData
+		if (rets.n or #rets) < idx then
+			rets.n = idx
+		end
+	end
 end
 
--- Temporarily wraps the local fighter's GetCameraData for the duration of one
--- shot (same idea as the Neverlose/Rudra hooks): the original is always
--- called first, its packet is only rewritten when it has a valid shape, and
--- the original field is restored even if the shot errors.
-local function runWithAimCamera(lf, tgt, fn)
-	if not lf or type(lf.GetCameraData) ~= "function" then
-		return fn()
+local function installRivalsGunHook()
+	if rivals.gunWrapper then
+		return true
 	end
-	local origCam = lf.GetCameraData
-	local camWrapper
-	camWrapper = function(self, ...)
-		local res = table.pack(origCam(self, ...))
-		if type(res[1]) == "table" then
-			local okR, newData = pcall(rewriteCameraData, lf, tgt, res[1])
-			if okR and newData then
-				res[1] = newData
-			end
+	if not rivals.gun then
+		ensureRivalsModules()
+	end
+	local gun = rivals.gun
+	if not gun or type(gun.StartShooting) ~= "function" then
+		return false
+	end
+	local original = gun.StartShooting
+	local wrapper
+	wrapper = function(self, ...)
+		local isLocal = true
+		local okSelf, cf = pcall(function()
+			return self and self.ClientFighter
+		end)
+		if okSelf and cf and cf.IsLocalPlayer ~= nil then
+			isLocal = cf.IsLocalPlayer == true
 		end
-		return table.unpack(res, 1, res.n)
+		if not isLocal then
+			return original(self, ...)
+		end
+		local okTgt, tgt = pcall(getShotTarget)
+		if not okTgt or not tgt then
+			return original(self, ...)
+		end
+		local args = table.pack(...)
+		local tp = nil
+		pcall(function()
+			if wallbangTeleportNeeded(tgt) then
+				tp = beginSilentTeleport(tgt)
+			end
+		end)
+		local rets
+		local okCall, err = pcall(function()
+			rets = table.pack(original(self, table.unpack(args, 1, args.n)))
+		end)
+		if tp then
+			pcall(endSilentTeleport, tp)
+		end
+		if not okCall then
+			error(err, 0)
+		end
+		local lf = getLocalFighter()
+		pcall(rewriteGunResults, rets, tgt, lf)
+		return table.unpack(rets, 1, rets.n)
 	end
-	lf.GetCameraData = camWrapper
-	local out = table.pack(pcall(fn))
-	if lf.GetCameraData == camWrapper then
-		lf.GetCameraData = origCam
-	end
-	if not out[1] then
-		error(out[2], 0)
-	end
-	return table.unpack(out, 2, out.n)
+	gun.StartShooting = wrapper
+	rivals.gunWrapper = wrapper
+	rivals.gunOriginal = original
+	return true
 end
 
 local function fireRivalsWeapon(tgt)
@@ -2622,78 +2956,69 @@ local function fireRivalsWeapon(tgt)
 	if not eq then
 		return false
 	end
-
-	-- Encoded shot data aimed at the target (used by the remote fallback).
-	local enc = nil
-	if rivalsUtil then
-		local ok, dat = pcall(buildAimCameraData, lf, tgt, nil, false)
-		if ok then
-			enc = dat
-		end
-	end
-
 	pcall(setFastCooldown, eq)
-	eq.IsEquipped = true
-	eq._destroyed = false
 
 	local called = false
-	local okFire = pcall(function()
-		runInRivalsShot(function()
-			runWithAimCamera(lf, tgt, function()
-				if type(eq.Input) == "function" then
-					local okI, did = pcall(eq.Input, eq, "StartShooting", false, false)
-					if okI and did then
-						called = true
-						return
-					end
-				end
+	if type(eq.Input) == "function" then
+		local okI, did = pcall(eq.Input, eq, "StartShooting", false, false)
+		if okI and did then
+			called = true
+		end
+	end
+	if not called and type(eq.StartShooting) == "function" then
+		local okS = pcall(eq.StartShooting, eq, false, false)
+		if okS then
+			called = true
+		end
+	end
+	if called then
+		return true
+	end
 
-				if type(eq.StartShooting) == "function" then
-					local okS = pcall(eq.StartShooting, eq, false, false)
-					if okS then
-						called = true
-					end
-				end
-
-				-- Server-side fallback: send the shot through the same remote the weapon uses.
-				local oid = nil
-				if type(eq.Get) == "function" then
-					local okG, id = pcall(eq.Get, eq, "ObjectID")
-					if okG then
-						oid = id
-					end
-				elseif eq.ObjectID ~= nil then
-					oid = eq.ObjectID
-				end
-				if oid and enc and rivalsUseRem and type(rivalsUseRem.FireServer) == "function" then
-					local act = nil
-					if type(eq.ToEnum) == "function" then
-						local okT, v = pcall(eq.ToEnum, eq, "StartShooting")
-						if okT then
-							act = v
-						end
-					end
-					if act == nil and rivalsElib and type(rivalsElib.ToEnum) == "function" then
-						local okT, v = pcall(rivalsElib.ToEnum, rivalsElib, "StartShooting")
-						if okT then
-							act = v
-						end
-					end
-					if act ~= nil then
-						local packet = { [utf8.char(1)] = enc }
-						local okR = pcall(function()
-							rivalsUseRem:FireServer(oid, act, packet, nil)
-						end)
-						if okR then
-							called = true
-						end
-					end
-				end
-			end)
-		end)
+	-- Server-side fallback: send the shot through the same remote the weapon uses.
+	local oid = nil
+	if type(eq.Get) == "function" then
+		local okG, id = pcall(eq.Get, eq, "ObjectID")
+		if okG then
+			oid = id
+		end
+	elseif eq.ObjectID ~= nil then
+		oid = eq.ObjectID
+	end
+	local act = nil
+	if type(eq.ToEnum) == "function" then
+		local okT, v = pcall(eq.ToEnum, eq, "StartShooting")
+		if okT then
+			act = v
+		end
+	end
+	if act == nil and rivals.elib and type(rivals.elib.ToEnum) == "function" then
+		local okT, v = pcall(rivals.elib.ToEnum, rivals.elib, "StartShooting")
+		if okT then
+			act = v
+		end
+	end
+	if not (oid and act and rivals.useRem and type(rivals.useRem.FireServer) == "function") then
+		return false
+	end
+	local tp = nil
+	pcall(function()
+		if wallbangTeleportNeeded(tgt) then
+			tp = beginSilentTeleport(tgt)
+		end
 	end)
-
-	return okFire and called
+	local okB, enc = pcall(buildAimCameraData, lf, tgt, nil, false)
+	local sent = false
+	if okB and type(enc) == "table" then
+		local okR = pcall(function()
+			rivals.useRem:FireServer(oid, act, { [utf8.char(1)] = enc }, nil)
+		end)
+		sent = okR
+	end
+	if tp then
+		pcall(endSilentTeleport, tp)
+	end
+	return sent
 end
 
 local function fireGeneric()
@@ -2732,175 +3057,6 @@ local function fireWeapon(tgt)
 		return true
 	end
 	return fireGeneric()
-end
-
--- Hooks the Rivals raycast chokepoints:
---  * Utility.Raycast (weapon hitscan) is redirected at the target with an
---    Include filter containing only the target's character, ignoring walls.
---  * A guarded __namecall Raycast hook covers weapons that call
---    Workspace:Raycast directly.
-local function installWallbangHooks()
-	resolveRivalsModules()
-	local function wrap(fn)
-		if type(newcclosure) == "function" then
-			local ok, wrapped = pcall(newcclosure, fn)
-			if ok then
-				return wrapped
-			end
-		end
-		return fn
-	end
-
-	-- Gun.StartShooting marks the exact window in which the game computes a
-	-- shot. Camera data and raycasts are only redirected inside that window
-	-- (plus our own fireRivalsWeapon call), so CameraController's own
-	-- raycasts / GetCameraData calls are never touched.
-	if not wallbangGunHooked and type(hookfunction) == "function" and rivalsGun and type(rivalsGun.StartShooting) == "function" then
-		local originalGunShoot = rivalsGun.StartShooting
-		local hookGunShoot = wrap(function(self, ...)
-			local args = table.pack(...)
-			local function invoke()
-				return originalGunShoot(self, table.unpack(args, 1, args.n))
-			end
-			local isLocal = true
-			if self then
-				local cf = self.ClientFighter
-				if cf and cf.IsLocalPlayer ~= nil then
-					isLocal = cf.IsLocalPlayer == true
-				end
-			end
-			if not isLocal then
-				return invoke()
-			end
-			local tgt = getShotTarget()
-			local lf = tgt and getLocalFighter() or nil
-			if not tgt or not lf then
-				return invoke()
-			end
-			return runInRivalsShot(function()
-				return runWithAimCamera(lf, tgt, invoke)
-			end)
-		end)
-		local okHook, hooked = pcall(hookfunction, originalGunShoot, hookGunShoot)
-		if okHook then
-			if type(hooked) == "function" and hooked ~= hookGunShoot then
-				originalGunShoot = hooked
-			end
-			wallbangOrigGunStartShooting = originalGunShoot
-			rivalsGun.StartShooting = hookGunShoot
-			wallbangGunHooked = true
-		end
-	end
-
-	if not wallbangUtilityHooked and type(hookfunction) == "function" and rivalsUtil and type(rivalsUtil.Raycast) == "function" then
-		local original = rivalsUtil.Raycast
-		local hookFn = wrap(function(self, origin, targetPos, distance, filter, filterType, ...)
-			if not inRivalsShot() then
-				return original(self, origin, targetPos, distance, filter, filterType, ...)
-			end
-			local tgt, isSilent = getShotTarget()
-			if not tgt then
-				return original(self, origin, targetPos, distance, filter, filterType, ...)
-			end
-			if typeof(origin) ~= "Vector3" or typeof(targetPos) ~= "Vector3" then
-				return original(self, origin, targetPos, distance, filter, filterType, ...)
-			end
-			local okPos, toTarget = pcall(function()
-				return tgt.part.Position - origin
-			end)
-			if not okPos or typeof(toTarget) ~= "Vector3" then
-				return original(self, origin, targetPos, distance, filter, filterType, ...)
-			end
-			local dir = targetPos - origin
-			local maxD = tonumber(distance) or dir.Magnitude
-			if dir.Magnitude < 0.01 or toTarget.Magnitude < 0.01 or toTarget.Magnitude > maxD + 2 then
-				return original(self, origin, targetPos, distance, filter, filterType, ...)
-			end
-			if not isSilent and dir.Unit:Dot(toTarget.Unit) < 0.8 then
-				return original(self, origin, targetPos, distance, filter, filterType, ...)
-			end
-			local first = original(self, origin, targetPos, distance, filter, filterType, ...)
-			if first and first.Instance and getCharacterFromPart(first.Instance) then
-				return first
-			end
-			local wl = { tgt.character }
-			local okCast, redirected = pcall(original, self, origin, tgt.part.Position, maxD, wl, Enum.RaycastFilterType.Include)
-			if okCast and redirected and redirected.Instance and getCharacterFromPart(redirected.Instance) then
-				return redirected
-			end
-			return first
-		end)
-		local okHook, hooked = pcall(hookfunction, original, hookFn)
-		if okHook then
-			if type(hooked) == "function" and hooked ~= hookFn then
-				original = hooked
-			end
-			wallbangOriginalUtilRaycast = original
-			rivalsUtil.Raycast = hookFn
-			wallbangUtilityHooked = true
-		end
-	end
-
-	if not wallbangNamecallHooked and type(hookmetamethod) == "function" and type(getnamecallmethod) == "function" then
-		local okHook, oldNamecall = pcall(function()
-			local old
-			old = hookmetamethod(game, "__namecall", wrap(function(self, ...)
-				local method = getnamecallmethod()
-				if method ~= "Raycast" or self ~= workspace then
-					return old(self, ...)
-				end
-				if type(checkcaller) == "function" and checkcaller() then
-					return old(self, ...)
-				end
-				if not inRivalsShot() then
-					return old(self, ...)
-				end
-				local tgt, isSilent = getShotTarget()
-				if not tgt then
-					return old(self, ...)
-				end
-				local origin, dir = ...
-				if typeof(origin) ~= "Vector3" or typeof(dir) ~= "Vector3" or not wallbangIsLocalOrigin(origin) then
-					return old(self, ...)
-				end
-				local okPos, toTarget = pcall(function()
-					return tgt.part.Position - origin
-				end)
-				if not okPos or typeof(toTarget) ~= "Vector3" then
-					return old(self, ...)
-				end
-				if dir.Magnitude < 0.01 or toTarget.Magnitude < 0.01 or toTarget.Magnitude > dir.Magnitude + 2 then
-					return old(self, ...)
-				end
-				if not isSilent and dir.Unit:Dot(toTarget.Unit) < 0.8 then
-					return old(self, ...)
-				end
-				local result = old(self, ...)
-				if result and result.Instance and getCharacterFromPart(result.Instance) then
-					return result
-				end
-				local newParams = RaycastParams.new()
-				newParams.FilterType = Enum.RaycastFilterType.Include
-				newParams.FilterDescendantsInstances = { tgt.character }
-				newParams.IgnoreWater = true
-				pcall(function()
-					newParams.RespectCanCollide = false
-				end)
-				local okCast, redirected = pcall(function()
-					return old(self, origin, toTarget, newParams)
-				end)
-				if okCast and redirected and redirected.Instance and getCharacterFromPart(redirected.Instance) then
-					return redirected
-				end
-				return result
-			end))
-			return old
-		end)
-		if okHook and type(oldNamecall) == "function" then
-			wallbangOldNamecall = oldNamecall
-			wallbangNamecallHooked = true
-		end
-	end
 end
 
 function resetWallbang()
@@ -2960,42 +3116,170 @@ local function findWallbangTarget(cam, vp)
 	return best
 end
 
+--// No Spread
+
+local SPREAD_FIELDS = { "ShootAccuracy", "ShootSpread", "QuickShotSpread", "ShootSpreadConsistent", "AimSpreadMultiplier" }
+local spreadSaved = setmetatable({}, { __mode = "k" })
+
+local function restoreSpreadItem(item)
+	local saved = spreadSaved[item]
+	if not saved then
+		return
+	end
+	spreadSaved[item] = nil
+	local info = item.Info
+	if type(info) ~= "table" then
+		return
+	end
+	for _, f in ipairs(SPREAD_FIELDS) do
+		pcall(function()
+			info[f] = saved[f]
+		end)
+	end
+end
+
+local function restoreAllSpread()
+	for item in pairs(spreadSaved) do
+		restoreSpreadItem(item)
+	end
+end
+
+local function updateNoSpread()
+	local want = State["rivals.noSpread"] == true
+	local current = nil
+	if want then
+		local lf = getLocalFighter()
+		local eq = getEquippedGun(lf)
+		local info = eq and eq.Info
+		if type(info) == "table" then
+			current = eq
+			local saved = spreadSaved[eq]
+			if not saved then
+				saved = {}
+				for _, f in ipairs(SPREAD_FIELDS) do
+					local ok, v = pcall(function()
+						return info[f]
+					end)
+					saved[f] = ok and v or nil
+				end
+				spreadSaved[eq] = saved
+			end
+			for _, f in ipairs(SPREAD_FIELDS) do
+				local val = (f == "ShootSpreadConsistent") and true or 0
+				pcall(function()
+					info[f] = val
+				end)
+			end
+		end
+	end
+	for item in pairs(spreadSaved) do
+		if item ~= current then
+			restoreSpreadItem(item)
+		end
+	end
+end
+
+--// Spinbot
+
+local spinState = {
+	displaced = false,
+	realCF = nil,
+	char = nil,
+	root = nil,
+	yaw = 0,
+}
+
+local function restoreSpin()
+	local st = spinState
+	if not st.displaced then
+		return
+	end
+	st.displaced = false
+	local root = st.root
+	local real = st.realCF
+	st.realCF = nil
+	if root and root.Parent and real then
+		pcall(function()
+			root.CFrame = real
+		end)
+	end
+end
+
+local function updateSpinbot(dt)
+	if State["rivals.spinbot"] ~= true then
+		if spinState.displaced then
+			restoreSpin()
+		end
+		return
+	end
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not char or not root or not root.Parent or (hum and hum.Health <= 0) then
+		if spinState.displaced then
+			restoreSpin()
+		end
+		return
+	end
+	if spinState.displaced and spinState.root ~= root then
+		restoreSpin()
+	end
+	local current = root.CFrame
+	local speed = tonumber(State["rivals.spinSpeed"]) or 720
+	spinState.yaw = (spinState.yaw + math.rad(speed) * math.max(tonumber(dt) or 0, 0)) % (math.pi * 2)
+	local ok = pcall(function()
+		root.CFrame = CFrame.new(current.Position) * CFrame.Angles(0, spinState.yaw, 0)
+	end)
+	if ok then
+		spinState.displaced = true
+		spinState.realCF = current
+		spinState.char = char
+		spinState.root = root
+	end
+end
+
+connect(RunService.Heartbeat, function(dt)
+	local okS, errS = pcall(updateSpinbot, dt)
+	if not okS then
+		warn("[AirHubMenu] Spinbot error: " .. tostring(errS))
+	end
+	local okN, errN = pcall(updateNoSpread)
+	if not okN then
+		warn("[AirHubMenu] NoSpread error: " .. tostring(errN))
+	end
+end)
+
+RunService:BindToRenderStep("AirHubUI_SpinRestore", Enum.RenderPriority.First.Value - 1, function()
+	if spinState.displaced then
+		pcall(restoreSpin)
+	end
+end)
+
+--// Per-frame Rivals update
+
 local function updateRivals(cam, vp)
+	-- No Spread is independent of Wallbang / Silent Aim.
+	local okNS, errNS = pcall(updateNoSpread)
+	if not okNS then
+		warn("[AirHubMenu] NoSpread error: " .. tostring(errNS))
+	end
 	local wallbangOn = State["rivals.wallbang"] == true
 	local silentMode = State["aimbot.enabled"] == true and State["aimbot.silent"] == true and aimbotActive()
+	if wallbangOn or silentMode then
+		ensureRivalsModules()
+		pcall(installRivalsGunHook)
+	elseif State["rivals.noSpread"] == true then
+		ensureRivalsModules()
+	end
+
 	if not wallbangOn and not silentMode then
 		if wallbangTarget then
 			resetWallbang()
 		end
-		wallbangHooksWanted = false
 		return
 	end
 
 	local silentTgt = getSilentTarget()
-
-	if silentMode or (wallbangOn and State["rivals.raycastBypass"] == true) then
-		wallbangHooksWanted = true
-		if (type(hookfunction) == "function" or type(hookmetamethod) == "function") and not wallbangHooksBusy then
-			local complete = rivalsUtil ~= nil and rivalsFctrl ~= nil and (wallbangUtilityHooked or wallbangNamecallHooked or type(hookfunction) ~= "function")
-			if not complete then
-				local now = os.clock()
-				if now >= wallbangNextHookAttempt then
-					wallbangNextHookAttempt = now + 1
-					wallbangHooksBusy = true
-					task.spawn(function()
-						local ok = pcall(installWallbangHooks)
-						wallbangHooksBusy = false
-						if not ok then
-							wallbangNextHookAttempt = os.clock() + 1
-						end
-					end)
-				end
-			end
-		end
-	else
-		wallbangHooksWanted = false
-	end
-
 	local wbTarget = nil
 	if wallbangOn then
 		wbTarget = findWallbangTarget(cam, vp)
@@ -3009,16 +3293,9 @@ local function updateRivals(cam, vp)
 	wallbangTarget = wbTarget
 
 	local shotTarget = silentTgt or wbTarget
-
 	if not shotTarget then
 		wallbangLastFire = 0
 		return
-	end
-
-	-- Wallbang camera aim. Silent Aim never moves the camera; when the main
-	-- aimbot is active it already steers the camera, so leave it alone.
-	if wallbangOn and not silentTgt and State["rivals.aimThroughWalls"] and not aimbotActive() then
-		cam.CFrame = CFrame.lookAt(cam.CFrame.Position, shotTarget.part.Position)
 	end
 
 	if State["rivals.autoFire"] then
@@ -3028,6 +3305,26 @@ local function updateRivals(cam, vp)
 			wallbangLastFire = now
 			fireWeapon(shotTarget)
 		end
+	end
+end
+
+-- Restores every Rivals-side mutation before unload.
+local function shutdownRivals()
+	resetWallbang()
+	pcall(restoreSpin)
+	pcall(restoreAllSpread)
+	pcall(function()
+		RunService:UnbindFromRenderStep("AirHubUI_SpinRestore")
+	end)
+	if rivals.gunWrapper then
+		local gun = rivals.gun
+		if gun and gun.StartShooting == rivals.gunWrapper and rivals.gunOriginal then
+			pcall(function()
+				gun.StartShooting = rivals.gunOriginal
+			end)
+		end
+		rivals.gunWrapper = nil
+		rivals.gunOriginal = nil
 	end
 end
 
@@ -3387,6 +3684,15 @@ end
 
 --// Render loop
 
+local renderLogged = {}
+local function safeRenderStep(name, fn)
+	local ok, err = pcall(fn)
+	if not ok and not renderLogged[name] then
+		renderLogged[name] = true
+		warn("[AirHubMenu] " .. tostring(name) .. " error: " .. tostring(err))
+	end
+end
+
 local function render()
 	local cam = workspace.CurrentCamera
 	if not cam then
@@ -3394,11 +3700,21 @@ local function render()
 	end
 	local vp = cam.ViewportSize
 	local mouse = UserInputService:GetMouseLocation()
-	updateAim(cam, mouse, vp)
-	updateFovCircle(mouse)
-	updateRivals(cam, vp)
-	updateCrosshair(vp, mouse)
-	updatePlayers(cam, vp, mouse)
+	safeRenderStep("updateAim", function()
+		updateAim(cam, mouse, vp)
+	end)
+	safeRenderStep("updateFovCircle", function()
+		updateFovCircle(mouse)
+	end)
+	safeRenderStep("updateRivals", function()
+		updateRivals(cam, vp)
+	end)
+	safeRenderStep("updateCrosshair", function()
+		updateCrosshair(vp, mouse)
+	end)
+	safeRenderStep("updatePlayers", function()
+		updatePlayers(cam, vp, mouse)
+	end)
 end
 
 -- Bound near the very end of the render step (after the default camera module
@@ -3612,31 +3928,8 @@ local function destroy()
 	pcall(saveConfig) -- flush the latest settings to disk before unloading
 	closePopup()
 	cancelLock()
-	resetWallbang()
 	aimRunning = false
-	wallbangHooksWanted = false
-	pcall(function()
-		if wallbangOrigGunStartShooting and rivalsGun then
-			rivalsGun.StartShooting = wallbangOrigGunStartShooting
-		end
-	end)
-	pcall(function()
-		if wallbangOriginalUtilRaycast then
-			local mods = ReplicatedStorage:FindFirstChild("Modules")
-			local utilityInst = mods and mods:FindFirstChild("Utility")
-			if utilityInst then
-				local ok, util = pcall(require, utilityInst)
-				if ok and type(util) == "table" then
-					util.Raycast = wallbangOriginalUtilRaycast
-				end
-			end
-		end
-	end)
-	if wallbangOldNamecall and type(hookmetamethod) == "function" then
-		pcall(function()
-			hookmetamethod(game, "__namecall", wallbangOldNamecall)
-		end)
-	end
+	pcall(shutdownRivals)
 	pcall(function()
 		RunService:UnbindFromRenderStep("AirHubUI_Cursor")
 	end)
@@ -3669,6 +3962,7 @@ end
 api = {
 	State = State,
 	Menu = MENU,
+	Version = AIRHUB_VERSION,
 	SetVisible = setVisible,
 	Toggle = function()
 		setVisible(not visible)
