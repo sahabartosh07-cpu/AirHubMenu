@@ -17,7 +17,7 @@
 	Unload:      getgenv().AirHubUI.Destroy()
 ]]
 
-local AIRHUB_VERSION = "2027.01.01-rivals-v3"
+local AIRHUB_VERSION = "2027.01.01-rivals-v4"
 
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
@@ -2851,10 +2851,14 @@ end
 
 --// Gun.StartShooting wrapper (plain table assignment; no hookfunction)
 
--- Replaces the shot payload in the results returned by Gun.StartShooting.
-local function rewriteGunResults(rets, tgt, lf)
+-- Builds the replacement shot payload for the results returned by
+-- Gun.StartShooting. Must be called while the character is still at the
+-- firing position (for wallbang: while it is teleported next to the target),
+-- so the packet origin matches where the shot is actually fired from.
+-- Returns (resultIndex, newPayload).
+local function computeGunRewrite(rets, tgt, lf, useLocalOrigin)
 	if not rets or not tgt or not tgt.part or not tgt.part.Parent then
-		return
+		return nil, nil
 	end
 	local idx = nil
 	if rets[1] == true and rets[2] == "StartShooting" then
@@ -2869,27 +2873,35 @@ local function rewriteGunResults(rets, tgt, lf)
 		end
 	end
 	if not idx then
-		return
+		return nil, nil
 	end
 	local newData = nil
-	if type(rets[idx]) == "table" then
+	if not useLocalOrigin and type(rets[idx]) == "table" then
 		local okR, d = pcall(rewriteCameraData, lf, tgt, rets[idx])
 		if okR and d then
 			newData = d
 		end
 	end
 	if not newData then
-		local okB, d = pcall(buildAimCameraData, lf, tgt, nil, false)
+		-- Teleported shots (and packets that could not be rewritten) are built
+		-- from scratch using the character's current (teleported) head position
+		-- as the origin, in the same encoding the original packet used.
+		local encoded = true
+		if type(rets[idx]) == "table" then
+			local v0, v1 = rets[idx][utf8.char(0)], rets[idx][utf8.char(1)]
+			if typeof(v0) == "CFrame" or typeof(v1) == "CFrame" then
+				encoded = false
+			end
+		end
+		local okB, d = pcall(buildAimCameraData, lf, tgt, nil, not encoded)
 		if okB and type(d) == "table" then
 			newData = d
 		end
 	end
 	if newData then
-		rets[idx] = newData
-		if (rets.n or #rets) < idx then
-			rets.n = idx
-		end
+		return idx, newData
 	end
+	return nil, nil
 end
 
 local function installRivalsGunHook()
@@ -2928,8 +2940,14 @@ local function installRivalsGunHook()
 			end
 		end)
 		local rets
+		local newIdx, newData = nil, nil
 		local okCall, err = pcall(function()
 			rets = table.pack(original(self, table.unpack(args, 1, args.n)))
+			local lf = getLocalFighter()
+			local okW, i, d = pcall(computeGunRewrite, rets, tgt, lf, tp ~= nil)
+			if okW and i and d then
+				newIdx, newData = i, d
+			end
 		end)
 		if tp then
 			pcall(endSilentTeleport, tp)
@@ -2937,8 +2955,12 @@ local function installRivalsGunHook()
 		if not okCall then
 			error(err, 0)
 		end
-		local lf = getLocalFighter()
-		pcall(rewriteGunResults, rets, tgt, lf)
+		if newIdx and newData then
+			rets[newIdx] = newData
+			if (rets.n or #rets) < newIdx then
+				rets.n = newIdx
+			end
+		end
 		return table.unpack(rets, 1, rets.n)
 	end
 	gun.StartShooting = wrapper
