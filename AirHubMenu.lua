@@ -130,7 +130,7 @@ local function onChange(id, value)
 			cancelLock()
 		end
 	end
-	if id == "aimbot.toggle" and not value then
+	if id == "aimbot.toggle" then
 		aimRunning = false
 		if cancelLock then
 			cancelLock()
@@ -1048,7 +1048,7 @@ local MENU = {
 			{
 				{ title = "Values", controls = {
 					Toggle("aimbot.enabled", "Enabled", false),
-					Toggle("aimbot.toggle", "Toggle", false),
+					Toggle("aimbot.toggle", "Toggle", true),
 					Dropdown("aimbot.lockPart", "Lock Part", LOCK_PARTS, "Head"),
 					Textbox("aimbot.hotkey", "Hotkey", "MouseButton2"),
 					Slider("aimbot.sensitivity", "Sensitivity", 0, 1, 0, 2),
@@ -1882,8 +1882,11 @@ local function hotkeyMatches(input)
 	return input.UserInputType == item
 end
 
-local function updateAim(cam, mouse)
-	if not (aimRunning and State["aimbot.enabled"]) then
+local function updateAim(cam, mouse, vp)
+	-- Toggle ON  -> auto aim (always active while Enabled)
+	-- Toggle OFF -> aim only while the Hotkey is held
+	local active = State["aimbot.enabled"] == true and (State["aimbot.toggle"] == true or aimRunning)
+	if not active then
 		return
 	end
 
@@ -1930,14 +1933,16 @@ local function updateAim(cam, mouse)
 		local char = aimLocked.Character
 		local part = char and char:FindFirstChild(lockPart)
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
-		if not part or not hum or (State["aimbot.aliveCheck"] and hum.Health <= 0) then
+		local valid = part ~= nil and hum ~= nil and not (State["aimbot.aliveCheck"] and hum.Health <= 0)
+		local screen, onScreen = nil, false
+		if valid then
+			screen, onScreen = cam:WorldToViewportPoint(part.Position)
+		end
+		-- Keep the lock once acquired (do not drop it just because the camera
+		-- turned toward the target); release only when the target is gone,
+		-- dead, behind the camera or far off-screen.
+		if not valid or not onScreen or screen.X < -100 or screen.X > vp.X + 100 or screen.Y < -100 or screen.Y > vp.Y + 100 then
 			cancelLock()
-		else
-			local screen = cam:WorldToViewportPoint(part.Position)
-			local dist = (mouse - Vector2.new(screen.X, screen.Y)).Magnitude
-			if dist > aimLockDistance then
-				cancelLock()
-			end
 		end
 	end
 
@@ -2340,33 +2345,30 @@ local function render()
 	end
 	local vp = cam.ViewportSize
 	local mouse = UserInputService:GetMouseLocation()
-	updateAim(cam, mouse)
+	updateAim(cam, mouse, vp)
 	updateFovCircle(mouse)
 	updateCrosshair(vp, mouse)
 	updatePlayers(cam, vp, mouse)
 end
 
--- Bound right after the internal camera update so the aimbot can override
--- Camera.CFrame reliably (also works in Studio).
-RunService:BindToRenderStep("AirHubUI_Render", Enum.RenderPriority.Camera.Value + 1, function()
+-- Bound near the very end of the render step (after the default camera module
+-- and after most game camera scripts) so the aimbot reliably overrides
+-- Camera.CFrame.
+RunService:BindToRenderStep("AirHubUI_Render", Enum.RenderPriority.Last.Value - 1, function()
 	render()
 end)
 
---// Aimbot hotkey
+--// Aimbot hotkey (hold mode: used when "Toggle" is OFF; Toggle ON = auto aim)
 
 connect(UserInputService.InputBegan, function(input, gameProcessed)
 	if gameProcessed then
 		return
 	end
+	if State["aimbot.toggle"] then
+		return
+	end
 	if hotkeyMatches(input) then
-		if State["aimbot.toggle"] then
-			aimRunning = not aimRunning
-			if not aimRunning then
-				cancelLock()
-			end
-		else
-			aimRunning = true
-		end
+		aimRunning = true
 	end
 end)
 
