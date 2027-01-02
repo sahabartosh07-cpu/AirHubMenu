@@ -18,13 +18,6 @@ local TweenService = game:GetService("TweenService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local CollectionService = game:GetService("CollectionService")
 
-local okVU, VirtualUser = pcall(function()
-	return game:GetService("VirtualUser")
-end)
-if not okVU then
-	VirtualUser = nil
-end
-
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
@@ -3326,7 +3319,10 @@ local function performFastAttack(char, targets, radius)
 	if not char or not targets or #targets == 0 then
 		return
 	end
-	local tool = getAuraWeapon(char)
+	-- Equip the best melee/sword so RegisterHit uses its damage. Nothing is
+	-- swung: hits are delivered only through the remotes below (silent attack,
+	-- no swing animation, no virtual mouse click on the screen).
+	getAuraWeapon(char)
 	if combatController then
 		pcall(function()
 			combatController.attacking = false
@@ -3376,22 +3372,6 @@ local function performFastAttack(char, targets, radius)
 				netAttack:FireServer()
 				netHit:FireServer(primaryHead, allParts, {}, hitId)
 			end)
-		end
-	end
-	if tool then
-		pcall(function()
-			tool:Activate()
-		end)
-	end
-	if not visible then
-		if VirtualUser then
-			pcall(function()
-				VirtualUser:CaptureController()
-				VirtualUser:ClickButton1(Vector2.new(1280, 672))
-			end)
-		end
-		if type(mouse1click) == "function" then
-			pcall(mouse1click)
 		end
 	end
 end
