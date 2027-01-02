@@ -814,6 +814,8 @@ local ALL_TABS = {
 			},
 			{
 				{ title = "Settings & Info", controls = {
+					Button("custom.previewStrike", "Preview Strike", "preview_strike"),
+					Note("Tap or click to play a visual strike. Preview Strike works without an equipped tool."),
 					Textbox("custom.tungSoundId", "Tung Sound ID", "102954171955897"),
 					Slider("custom.tungVolume", "Morph Volume", 0.1, 5, 2, 1),
 					Note("Client-side visual morphs. Other players still see your normal avatar."),
@@ -5063,6 +5065,9 @@ local function clearSkinMorph()
 		end
 	end
 	skinState.saved = {}
+	skinState.preview = nil
+	local label = StatusLabels["custom.skinStatus"]
+	if label then label.Text = "Ready" end
 	skinState.activeName = nil
 	skinState.char = nil
 	stopSkinSound()
@@ -5075,7 +5080,7 @@ local function addMorphPart(morphModel, hrp, name, size, offsetCF, color, materi
 	part.Color = color
 	part.Material = material or Enum.Material.SmoothPlastic
 	part.Anchored = false
-	part.CanCollide = false
+	part.CanCollide,part.CanTouch,part.CanQuery = false,false,false
 	part.Massless = true
 	part.TopSurface = Enum.SurfaceType.Smooth
 	part.BottomSurface = Enum.SurfaceType.Smooth
@@ -5084,7 +5089,8 @@ local function addMorphPart(morphModel, hrp, name, size, offsetCF, color, materi
 	end
 	part.CFrame = hrp.CFrame * offsetCF
 	part.Parent = morphModel
-	local weld = Instance.new("WeldConstraint")
+	local weld = Instance.new("Weld")
+	weld.C0 = offsetCF
 	weld.Name = "SashugaHookSkinWeld"
 	weld.Part0 = hrp
 	weld.Part1 = part
@@ -5122,7 +5128,7 @@ do
 			local weld = Instance.new("Weld")
 			weld.Name, weld.C0, weld.Part0, weld.Part1 = "Costume", offset, root, p
 			weld.Parent, p.Parent = p, holder
-			if bone then moving[#moving+1] = {weld, bone, offset} end
+			moving[#moving+1] = {weld, bone or 0, offset}
 		end
 		local function oval(n,x,y,z,w,h,d,c,bone,tilt)
 			part(n,CFrame.new(x,y,z)*CFrame.Angles(0,0,tilt or 0),Vector3.new(w,h,d),c,"round",bone)
@@ -5158,13 +5164,14 @@ do
 			oval("Calf",s*.43,1.09,.042,.31,.89,.35,mid)
 			oval("Foot",s*.45,.168,-.22,.49,.331,.87,mid)
 			for i=-1,1 do oval("Toe",s*(.45+i*.151),.103,-.58+math.abs(i)*.07,.173,.19,.32,light) end
+			local arm=s<0 and 3 or 4
 			local elbow=v(s*1.14,3.8,0)
-			rod("Arm",v(s*.76,4.61,.01),elbow,.24,mid,nil,grain)
-			oval("Shoulder",s*.79,4.58,.01,.31,.34,.32,mid)
-			rod("Forearm",elbow,v(s*1.06,2.67,-.23),.21,mid,nil,grain)
-			oval("Elbow",s*1.14,3.81,0,.26,.33,.28,mid)
-			oval("Hand",s*1.055,2.56,-.256,.39,.59,.37,mid)
-			for i=0,2 do oval("Finger",s*(.98+i*.09),2.37,-.34,.112,.36,.19,light) end
+			rod("Arm",v(s*.76,4.61,.01),elbow,.24,mid,arm,grain)
+			oval("Shoulder",s*.79,4.58,.01,.31,.34,.32,mid,arm)
+			rod("Forearm",elbow,v(s*1.06,2.67,-.23),.21,mid,arm,grain)
+			oval("Elbow",s*1.14,3.81,0,.26,.33,.28,mid,arm)
+			oval("Hand",s*1.055,2.56,-.256,.39,.59,.37,mid,arm)
+			for i=0,2 do oval("Finger",s*(.98+i*.09),2.37,-.34,.112,.36,.19,light,arm) end
 		end
 		oval("Nose",0,5.35,-.84,.32,.72,.345,light)
 		oval("Tip",0,5.12,-.958,.44,.265,.32,light)
@@ -5175,12 +5182,177 @@ do
 		-- Hand-held prop follows the avatar, with no collision or interaction.
 		local start,tip = v(.945,2.86,.02),v(1.81,.50,-2.05)
 		local d=tip-start
-		rod("Handle",start,start+d*.51,.147,"8E502A",nil,grain)
+		rod("Handle",start,start+d*.51,.147,"8E502A",4,grain)
 		for i=0,7 do
-			rod("Barrel",start+d*(.48+i*.065),start+d*(.55+i*.065),.168+.052*i,"A66131",nil,grain)
+			rod("Barrel",start+d*(.48+i*.065),start+d*(.55+i*.065),.168+.052*i,"A66131",4,grain)
 		end
-		oval("End",tip.X,tip.Y,tip.Z,.535,.53,.535,"8E502A")
+		oval("End",tip.X,tip.Y,tip.Z,.535,.53,.535,"8E502A",4)
 	end
+
+	-- This track only poses the local costume. It never activates a tool or moves the player.
+	local function smooth(t)
+		t=math.clamp(t,0,1)
+		return t*t*(3-2*t)
+	end
+
+	-- Wind-up, contact and follow-through. The three weights fade back to the walking pose.
+	local function sample(t)
+		local wind=smooth(t/.29)
+		local hit=smooth((t-.29)/.19)
+		local follow=smooth((t-.48)/.16)
+		local rest=smooth((t-.64)/.36)
+		return wind-hit,hit-follow,follow-rest
+	end
+
+	local function track(root,hum,live,duration,render)
+		local char=root.Parent
+		local links,tools={},{}
+		local age,side,queued,elapsed=nil,-1,false,0
+		local stopped=false
+		local function trigger()
+			if stopped or not live() or hum.Health<=0 or UserInputService:GetFocusedTextBox() then return end
+			if age then
+				-- A click and Tool.Activated can describe the same gesture.
+				if age>=duration*.40 then queued=true end
+				return
+			end
+			side=-side
+			age=0
+		end
+		local function watch(tool)
+			if tool:IsA("Tool") and not tools[tool] then
+				tools[tool]=tool.Activated:Connect(trigger)
+			end
+		end
+		local function unwatch(tool)
+			if tools[tool] then tools[tool]:Disconnect(); tools[tool]=nil end
+		end
+		local function stop()
+			if stopped then return end
+			stopped=true
+			if skinState.preview==trigger then skinState.preview=nil end
+			for _,link in ipairs(links) do link:Disconnect() end
+			for _,link in pairs(tools) do link:Disconnect() end
+			table.clear(tools)
+		end
+		skinState.preview=trigger
+		links[1]=char.ChildAdded:Connect(watch)
+		links[2]=char.ChildRemoved:Connect(unwatch)
+		for _,tool in ipairs(char:GetChildren()) do watch(tool) end
+		links[3]=UserInputService.InputBegan:Connect(function(input,processed)
+			if not processed and (input.UserInputType==Enum.UserInputType.MouseButton1 or input.KeyCode==Enum.KeyCode.ButtonR2) then
+				trigger()
+			end
+		end)
+		links[4]=UserInputService.TouchTapInWorld:Connect(function(_,processed)
+			if not processed and not next(tools) then trigger() end
+		end)
+		links[5]=RunService.Heartbeat:Connect(function(dt)
+			if not live() or not hum.Parent then stop(); return end
+			elapsed=elapsed+dt
+			if elapsed<1/30-1e-6 then return end
+			local delta=elapsed
+			elapsed=0
+			local t=nil
+			if age then
+				age=hum.Health>0 and age+delta or duration
+				t=math.min(age/duration,1)
+				if t>=1 then
+					age=nil
+					if queued and hum.Health>0 then side=-side; age=0 end
+					queued=false
+				end
+			end
+			render(math.min(delta,.1),t,side)
+		end)
+		return stop
+	end
+
+	Actions.preview_strike=function()
+		if skinState.preview then skinState.preview() else status("Select a morph first") end
+	end
+
+	local function sweep(x,y,z)
+		return CFrame.Angles(0,y,0)*CFrame.Angles(x,0,z)
+	end
+
+	-- Rigid bat swing, paired palm thrust, alternating claw swipe.
+	local function pose(style,w,h,f,s,scale)
+		local left,right,lean,twist,reach
+		if style=="bat" then
+			right=sweep(1.48*w+.89*h+.60*f,-1.02*w+.19*h+.71*f,.10*w)
+			left=sweep(.53*w-.38*h-.20*f,.19*w,-.24*w-.36*h-.23*f)
+			lean,twist,reach=.048*w-.091*h-.058*f,-.30*w+.19*h+.34*f,-.09*w+.29*h+.17*f
+		elseif style=="cast" then
+			local x,y,z=-.54*w+1.62*h+1.34*f,.25*w+.19*h+.10*f,.64*w-.64*h-.39*f
+			right,left=sweep(x,y,z),sweep(x,-y,-z)
+			lean,twist,reach=.10*w-.145*h-.08*f,s*(-.23*w+.09*h+.08*f),-.12*w+.47*h+.26*f
+		else
+			local claw=sweep(1.51*w+1.14*h+.81*f,s*(-.55*w+.25*h+.68*f),s*.17*w)
+			local guard=sweep(.24*w-.20*h-.12*f,0,-s*(.12*w+.19*h+.16*f))
+			left,right=s==1 and guard or claw,s==1 and claw or guard
+			lean,twist,reach=.036*w-.096*h-.060*f,s*(-.19*w+.16*h+.28*f),-.08*w+.32*h+.18*f
+		end
+		local rise=style=="cast" and (.07*w+.24*h+.12*f) or 0
+		return CFrame.new(0,rise*scale,-reach*scale)*CFrame.Angles(lean,twist,0),left,right
+	end
+
+	-- The original wood mesh has no skin weights. Isolate the two arms and the
+	-- entire bat by radius/height, blending across the shoulder seams only.
+	local function woodRig(p)
+		if p.Y>4.70 or (p.Y<.90 and p.Z>=-1.02) then return 0,0 end
+		local radius=math.sqrt(p.X*p.X+p.Z*p.Z)
+		if radius<=.79 then return 0,0 end
+		local blend=smooth((radius-.79)/.14)
+		local weight=1-smooth((p.Y-3.68)/.31)*(1-blend)
+		return p.X<0 and 3 or 4,255*weight
+	end
+
+	-- Legacy part-based costumes: only change the decorative welds' local offsets.
+	function MorphStudio.rigid(holder,root,style)
+		local char=root.Parent
+		local hum=char:FindFirstChildOfClass("Humanoid")
+		if not hum then return end
+		local pieces={}
+		for _,part in ipairs(holder:GetChildren()) do
+			local weld=part:FindFirstChild("SashugaHookSkinWeld")
+			if weld then
+				local n=part.Name
+				local joint=n:find("Mouth") and "jaw" or n:find("Tooth") and "teeth"
+					or n:find("Prop") and "prop" or n:find("Tail") and "tail" or n:find("Arm") and "fin"
+				pieces[#pieces+1]={weld,weld.C0,joint,weld.C0.Position.X<0 and -1 or 1}
+			end
+		end
+		local function live()
+			return not destroyed and skinState.model==holder and holder.Parent==char and root.Parent==char
+		end
+		local bite=style=="bite"
+		local pivot=CFrame.new(0,bite and -.36 or -.49,bite and -1.32 or -1.43)
+		skinState.release=track(root,hum,live,bite and .48 or .61,function(_,t,s)
+			if not t then return end
+			local w,h,f=sample(t)
+			local body
+			if bite then
+				body=CFrame.new(0,.14*w+.03*h,.27*w-.83*h-.44*f)*CFrame.Angles(.14*w-.11*h-.07*f,s*(.18*w-.09*h-.14*f),0)
+			else
+				body=CFrame.new(0,.43*w-.19*h+.07*f,.19*w-1.05*h-.60*f)*CFrame.Angles(.19*w-.19*h+.015*f,0,s*(.28*w-.24*h-.13*f))
+			end
+			local jaw=pivot*CFrame.Angles((bite and -.55 or -.36)*w-.08*f,0,0)*pivot:Inverse()
+			local tail=CFrame.Angles(0,s*(-.22*w+.17*h+.10*f),0)
+			local spin=4*math.pi*smooth(t)
+			for _,piece in ipairs(pieces) do
+				local weld,base,joint,sign=piece[1],piece[2],piece[3],piece[4]
+				local cf=base
+				if joint=="jaw" or joint=="teeth" then cf=jaw*base
+				elseif joint=="tail" then cf=tail*base
+				elseif joint=="fin" then cf=base*CFrame.Angles(.59*w-.72*h-.33*f,0,sign*.15*h)
+				elseif joint=="prop" then cf=base*CFrame.Angles(0,0,sign*spin) end
+				weld.C0=t==1 and base or body*cf
+			end
+		end)
+		status(bite and "Tralalero • Bite" or "Bombardiro • Dive")
+	end
+
 
 	-- Mesh layout: counts, positions (1/4096 stud), normals, UVs, joint + weight,
 	-- indexed triangles, 256 RGBA palette entries, 512x512 texel indices.
@@ -5215,11 +5387,13 @@ do
 			local xyz=Vector3.new(i16(bytes,p),i16(bytes,p+2),i16(bytes,p+4))/4096
 			local normal=Vector3.new(i8(bytes,p+6),i8(bytes,p+7),i8(bytes,p+8))
 			verts[i]=mesh:AddVertex(xyz-center)
-			normals[i]=mesh:AddNormal(normal.Magnitude>0 and normal.Unit or Vector3.new(0,1,0))
+			normal=normal.Magnitude>0 and normal.Unit or Vector3.new(0,1,0)
+			normals[i]=mesh:AddNormal(normal)
 			uvs[i]=mesh:AddUV(Vector2.new(u16(bytes,p+9)/65535,u16(bytes,p+11)/65535))
 			local joint,weight = u8(bytes,p+13),u8(bytes,p+14)
+			if def.rig then joint,weight=def.rig(xyz) end
 			if joint>0 and weight>0 and def.pivots and def.pivots[joint] then
-				anim[#anim+1]={verts[i],joint,xyz-center,weight/255}
+				anim[#anim+1]={verts[i],joint,xyz-center,weight/255,normals[i],normal}
 			end
 			if i%1000==999 then pause() end
 		end
@@ -5259,34 +5433,36 @@ do
 		part.Parent=holder
 	end
 
-	local function walk(def,root,hum,scale,floor,live,owned,moving,anim)
-		local phase,amount,elapsed = 0,0,0
+	local function animate(def,root,hum,scale,floor,live,owned,moving,anim)
+		local phase,amount = 0,0
 		local identity=CFrame.new()
 		local legs,arms=def.leg,def.arm
-		local frames={}
-		local function step(dt)
-			if not live() or not hum or not hum.Parent then
-				if owned.step then owned.step:Disconnect(); owned.step=nil end
-				return
-			end
-			elapsed=elapsed+dt
-			if elapsed < 1/24 then return end
-			dt=math.min(.1,elapsed)
-			elapsed=0
+		local frames={[0]=identity}
+		local origin=Vector3.new(0,floor,0)
+		local function step(dt,t,side)
 			local vel=root.AssemblyLinearVelocity
 			local speed=math.sqrt(vel.X*vel.X+vel.Z*vel.Z)
 			local grounded=hum.FloorMaterial~=Enum.Material.Air and not hum.Sit and hum.Health>0
-			local pace=grounded and hum.MoveDirection.Magnitude>.05 and math.clamp(speed/10,0,1) or 0
-			if pace==0 and amount==0 then return end
+			local pace=legs and grounded and hum.MoveDirection.Magnitude>.05 and math.clamp(speed/10,0,1) or 0
+			if pace==0 and amount==0 and not t then return end
 			amount=amount+(pace-amount)*(1-math.exp(-dt*14))
 			if amount<.01 and pace==0 then amount=0 end
 			phase=(phase+math.clamp(speed*.70,4,13)*dt)%(math.pi*2)
 			local stride=math.sin(phase)*amount
 			local detail=owned.ready
 			local pivots=(not detail and def.basicPivots) or def.pivots
-			for i=1,4 do
+			local body,left,right=identity,identity,identity
+			local blend=0
+			if t then
+				local w,h,f=sample(t)
+				body,left,right=pose(def.style,w,h,f,side,scale)
+				blend=w+h+f
+				-- Rotate the costume about ankle height, never the character root.
+				body=CFrame.new(-origin)*body*CFrame.new(origin)
+			end
+			for i=legs and 1 or 3,4 do
 				local sign=(i==1 or i==4) and 1 or -1
-				local angle=sign*stride*(i<=2 and legs or arms)
+				local angle=sign*stride*(i<=2 and legs or arms)*(i<=2 and 1 or 1-blend)
 				local lift=0
 				if i<=2 then
 					local foot=(i==1 and 1 or -1)*math.cos(phase)
@@ -5296,26 +5472,33 @@ do
 						lift=lift+math.max(0,-math.sin(angle)*def.toe-(1-math.cos(angle))*pivots[i].Y)
 					end
 				end
-				local p=detail and (pivots[i]-def.center) or (pivots[i]*scale-Vector3.new(0,floor,0))
+				local p=detail and (pivots[i]-def.center) or (pivots[i]*scale-origin)
 				local up=Vector3.new(0,lift*(detail and 1 or scale),0)
-				frames[i]=amount==0 and identity or (CFrame.new(p+up)*CFrame.Angles(angle,0,0)*CFrame.new(-p))
+				local extra=i==3 and left or i==4 and right or identity
+				frames[i]=(amount==0 and blend==0) and identity or (CFrame.new(p+up)*extra*CFrame.Angles(angle,0,0)*CFrame.new(-p))
 			end
 			if detail then
 				local mesh=owned.mesh
 				for _,point in ipairs(anim) do
-					local base=point[3]
-					local target=frames[point[2]]*base
-					mesh:SetPosition(point[1],point[4]==1 and target or base:Lerp(target,point[4]))
+					local joint,base,weight=point[2],point[3],point[4]
+					local transform=frames[joint]
+					local target=transform*base
+					mesh:SetPosition(point[1],weight==1 and target or base:Lerp(target,weight))
+					if t and joint>=3 then
+						local normal=point[6]
+						local rotated=transform:VectorToWorldSpace(normal)
+						mesh:SetNormal(point[5],weight==1 and rotated or normal:Lerp(rotated,weight).Unit)
+					end
 				end
 				local bob=math.sin(phase)^2*amount*.04*scale
-				owned.weld.C0=CFrame.new(0,bob,0)*owned.offset
+				owned.weld.C0=CFrame.new(0,bob,0)*body*owned.offset
 			else
 				for _,entry in ipairs(moving) do
-					entry[1].C0=frames[entry[2]]*entry[3]
+					entry[1].C0=body*frames[entry[2]]*entry[3]
 				end
 			end
 		end
-		owned.step=RunService.Heartbeat:Connect(step)
+		owned.stop=track(root,hum,live,def.duration,step)
 	end
 
 	local function witch(oval,rod,part)
@@ -5426,13 +5609,12 @@ do
 		end
 		skinState.release=function()
 			active=false
-			if owned.step then owned.step:Disconnect() end
+			if owned.stop then owned.stop() end
 			releaseMesh()
-			status("Ready")
 		end
 		def.basic(basicModel(basic,root,floor,scale,moving))
 		status(def.name.." • Loading 3D")
-		if def.pivots and hum then walk(def,root,hum,scale,floor,live,owned,moving,anim) end
+		if def.pivots and hum then animate(def,root,hum,scale,floor,live,owned,moving,anim) end
 		task.defer(function()
 			if not live() then return end
 			local ok,reason=pcall(buildDetailed,def,holder,root,scale,floor,live,owned,anim)
@@ -5452,16 +5634,20 @@ do
 
 	local v=Vector3.new
 	MorphStudio.sahur=function(holder,root)
-		applyModel({name="Tung Tung Tung Sahur",basic=wood,center=v(.382186,3.42491,-.51658),data=MorphStudio.sahurData},holder,root)
+		applyModel({name="Tung Tung Tung Sahur",basic=wood,center=v(.382186,3.42491,-.51658),data=MorphStudio.sahurData,
+			style="bat",duration=.56,rig=woodRig,arm=0,
+			pivots={[3]=v(-.82,4.48,.20),[4]=v(.82,4.48,.20)},
+			basicPivots={[3]=v(-.76,4.61,.01),[4]=v(.76,4.61,.01)}
+		},holder,root)
 	end
 	MorphStudio.meg=function(holder,root)
-		applyModel({name="Chibi Megumin",basic=witch,data=MorphStudio.megData,
+		applyModel({name="Chibi Megumin",basic=witch,data=MorphStudio.megData,style="cast",duration=.46,
 			center=v(0,2.89111,.11157),leg=.40,arm=.30,lift=.12,
 			pivots={v(-.24,.86,.03),v(.24,.86,.03),v(-.45,1.93,-.05),v(.45,1.93,-.05)}
 		},holder,root)
 	end
 	MorphStudio.arc=function(holder,root)
-		applyModel({name="Arc Warden",basic=warden,data=MorphStudio.arcData,
+		applyModel({name="Arc Warden",basic=warden,data=MorphStudio.arcData,style="claw",duration=.51,
 			center=v(-.003906,3.30005,.870117),leg=.32,arm=.23,lift=.168,toe=1.61,
 			pivots={v(-.28727,3.54956,.07509),v(.28727,3.54956,.07509),v(-.52529,5.15745,-1.02685),v(.52529,5.15745,-1.02685)}
 		},holder,root)
@@ -5496,6 +5682,7 @@ local function buildTralalero(morphModel, hrp)
 	end
 	addMorphPart(morphModel, hrp, "TralArmL", Vector3.new(0.7, 2.4, 1.4), CFrame.new(-2.8, 0.1, 0) * CFrame.Angles(0, 0, math.rad(-25)), blueDark, Enum.Material.SmoothPlastic)
 	addMorphPart(morphModel, hrp, "TralArmR", Vector3.new(0.7, 2.4, 1.4), CFrame.new(2.8, 0.1, 0) * CFrame.Angles(0, 0, math.rad(25)), blueDark, Enum.Material.SmoothPlastic)
+	MorphStudio.rigid(morphModel,hrp,"bite")
 end
 
 local function buildBombardiro(morphModel, hrp)
@@ -5530,6 +5717,7 @@ local function buildBombardiro(morphModel, hrp)
 		addMorphPart(morphModel, hrp, "BombLeg" .. i, Vector3.new(1.1, 2.4, 1.1), CFrame.new(x, -1.7, 0.4), darkGreen, Enum.Material.SmoothPlastic)
 		addMorphPart(morphModel, hrp, "BombFoot" .. i, Vector3.new(1.3, 0.6, 1.8), CFrame.new(x, -3.0, 0.0), green, Enum.Material.SmoothPlastic)
 	end
+	MorphStudio.rigid(morphModel,hrp,"dive")
 end
 
 local function beginSkinMorph(name, builder, soundId)
