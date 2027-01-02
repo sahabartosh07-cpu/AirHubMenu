@@ -21,9 +21,16 @@ local CollectionService = game:GetService("CollectionService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
+local okVU, VirtualUser = pcall(function()
+	return game:GetService("VirtualUser")
+end)
+if not okVU then
+	VirtualUser = nil
+end
+
 local PROJECT = {
 	name = "Sashuga Hook",
-	version = "2027.01.08-hook",
+	version = "2027.01.09-hook",
 	tag = "[Sashuga Hook] ",
 	cursor = "SashugaHook_Cursor",
 	-- The primary key is first. Keep aliases so older menus still unload cleanly.
@@ -137,6 +144,8 @@ local State = {}
 local Setters = {}
 local Defaults = {}
 local Actions = {}
+State["menu.keybind"] = "PageUp"
+Defaults["menu.keybind"] = "PageUp"
 local StatusLabels = {}
 local headerStatusLabel = nil
 local fruitBarLabel = nil
@@ -710,14 +719,18 @@ local ALL_TABS = {
 					Toggle("farm.autoFruit", "Auto Fruit", false),
 					Toggle("farm.killAura", "Kill Aura", false),
 					Toggle("farm.noclip", "Noclip While Farming", true),
+					Button("farm.menuKeybind", "Change Menu Keybind", "menu_keybind"),
 				} },
 				{ title = "Ultima Settings", controls = {
+					Toggle("farm.useMelee", "Attack with Melee", true),
+					Toggle("farm.useSword", "Attack with Sword", false),
+					Toggle("farm.useGun", "Attack with Gun", false),
+					Toggle("farm.useFruit", "Attack with Blox Fruit", false),
 					Slider("farm.ultimaHeight", "Hover Height", 5, 150, 20, 0),
 					Slider("farm.ultimaRadius", "Pull / Attack Radius", 100, 5000, 600, 0),
 					Slider("farm.ultimaAttackDelay", "Attack Delay (ms)", 30, 1000, 80, 0),
 					Textbox("farm.blissId", "Bliss Sound ID", "135106210449794"),
 					Slider("farm.blissVolume", "Bliss Volume", 0.1, 5, 2, 1),
-					Note("ULTIMA: flies above mobs, stacks them into one point, fast-attacks over a huge area, auto-quests and loops to the next mobs and quests. Plays the bliss sound for 3 seconds when enabled."),
 				} },
 				{ title = "Kill Aura", controls = {
 					Toggle("farm.auraAutoAttack", "Auto Attack", true),
@@ -782,7 +795,7 @@ local ALL_TABS = {
 			},
 			{
 				{ title = "Appearance", controls = {
-					Slider("vision.maxDistance", "Max Distance", 100, 5000, 1500, 0),
+					Slider("vision.maxDistance", "Max Distance", 100, 200000, 15000, 0),
 					ColorPicker("vision.playerColor", "Player Color", 255, 90, 130),
 					ColorPicker("vision.mobColor", "Mob Color", 190, 120, 255),
 					Note("Super Vision is client-side ESP. Mobs means the NPCs needed for your current quest."),
@@ -1050,8 +1063,10 @@ local MENU = {}
 for _, tab in ipairs(ALL_TABS) do
 	if tabGame[tab.id] == gameLabel then table.insert(MENU, tab) end
 end
-for _, tab in ipairs(ALL_TABS) do
-	if not tabGame[tab.id] then table.insert(MENU, tab) end
+if not isBloxFruits then
+	for _, tab in ipairs(ALL_TABS) do
+		if not tabGame[tab.id] then table.insert(MENU, tab) end
+	end
 end
 
 --// Two-column menu
@@ -1331,35 +1346,24 @@ do
 			local t={title=title,controls={}}
 			for _,key in ipairs(keys) do
 				local id="farm."..key
-				if src[id] then
-					table.insert(t.controls,src[id])
+				local s=src[id]
+				if s and s.type~="note" and s.type~="status" and s.type~="timer" and s.type~="link" then
+					table.insert(t.controls,s)
 					used[id]=true
 				end
 			end
-			if link then table.insert(t.controls,{type="link",label=link}) end
 			return t
 		end
 		local l={
-			group("Farm Controls",{"ultima","autoTp","autoQuest","autoChest","autoFruit","killAura"}),
-			group("Ultima Settings",{"ultimaHeight","ultimaRadius","ultimaAttackDelay","blissId","blissVolume","noclip"}),
+			group("Farm Controls",{"ultima","autoTp","autoQuest","autoChest","autoFruit","killAura","noclip","menuKeybind"}),
+			group("Ultima Settings",{"useMelee","useSword","useGun","useFruit","ultimaHeight","ultimaRadius","ultimaAttackDelay","blissId","blissVolume"}),
 			group("Auto Saber & Stat",{"autoSaber","autoStat","statSelect"}),
-			group("Live Status",{"status","questInfo","fruitInfo"}),
 		}
-		table.insert(l[4].controls,{type="timer",label="Fruit timer"})
 		local r={
-			group("Quest & Timings",{"questMode","manualQuest","tpDelay","fruitDelay","chestDelay"},"Notifications"),
-			group("Kill Aura",{"auraAutoAttack","auraPull","auraPlayers","auraRadius","auraDelay"},"Live Status"),
+			group("Quest & Timings",{"questMode","manualQuest","tpDelay","fruitDelay","chestDelay"}),
+			group("Kill Aura",{"auraAutoAttack","auraPull","auraPlayers","auraRadius","auraDelay"}),
 			group("Notifications",{"sirenId","sirenVolume"}),
 		}
-		local extra={title="Info",controls={}}
-		for _,col in ipairs(tab.columns) do
-			for _,sec in ipairs(col) do
-				for _,s in ipairs(sec.controls) do
-					if not s.id or not used[s.id] then table.insert(extra.controls,s) end
-				end
-			end
-		end
-		if #extra.controls>0 then table.insert(r,extra) end
 		return {l,r}
 	end
 	local titles={
@@ -1639,16 +1643,16 @@ do
 		stroke(dial,C.Accent,1.5)
 		line(dial,7,3,7,7,1,C.AccentBright)
 		line(dial,7,7,10,9,1,C.AccentBright)
-		text(fruitHud,"Фрукт через",31,0,84,32,13,C.Text)
-		local timeLeft=text(fruitHud,"≈ --:--",115,0,63,32,14,C.AccentBright,medium,center)
+		text(fruitHud,"Fruit in",31,0,84,32,13,C.Text)
+		local timeLeft=text(fruitHud,"~ --:--",115,0,63,32,14,C.AccentBright,medium,center)
 		timeLeft.Name="Countdown"
 		box(fruitHud,"Separator",186,9,1,14,C.Edge)
-		local onMap=text(fruitHud,"На карте: —",200,0,82,32,12,C.TextSoft)
+		local onMap=text(fruitHud,"On map: -",200,0,82,32,12,C.TextSoft)
 		onMap.Name="OnMap"
 		paintFruitHeader=function(count,clock)
-			local displayTime="≈ "..clock
+			local displayTime="~ "..clock
 			if timeLeft.Text~=displayTime then timeLeft.Text=displayTime end
-			local summary="На карте: "..tostring(count)
+			local summary="On map: "..tostring(count)
 			if onMap.Text~=summary then
 				onMap.Text=summary
 				ease(onMap,.2,{TextColor3=count>0 and C.White or C.TextSoft})
@@ -2148,13 +2152,63 @@ Actions.exit = function()
 	end
 end
 
---// PageUp menu toggle
+--// Menu keybind (PageUp by default, rebindable from Farm tab)
+
+local capturingMenuKey = false
+local keybindBanner = create("TextLabel", {
+	Name = "KeybindBanner",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.12, 0),
+	Size = UDim2.fromOffset(420, 44),
+	BackgroundColor3 = Color3.fromRGB(10, 12, 18),
+	BackgroundTransparency = 0.15,
+	BorderSizePixel = 0,
+	Text = "PRESS ANY KEY TO BIND MENU  (ESC TO CANCEL)",
+	Font = Enum.Font.GothamBold,
+	TextSize = 13,
+	TextColor3 = Color3.fromRGB(131, 165, 255),
+	Visible = false,
+	ZIndex = 500,
+	Parent = gui,
+})
+corner(keybindBanner, 8)
+stroke(keybindBanner, Theme.Accent, 1.5, 0.1)
+
+local function resolveMenuKey()
+	local name = State["menu.keybind"]
+	if type(name) ~= "string" or name == "" then
+		name = "PageUp"
+	end
+	local ok, key = pcall(function()
+		return Enum.KeyCode[name]
+	end)
+	if ok and key and key ~= Enum.KeyCode.Unknown then
+		return key
+	end
+	return Enum.KeyCode.PageUp
+end
+
+Actions.menu_keybind = function()
+	capturingMenuKey = true
+	keybindBanner.Visible = true
+end
 
 connect(UserInputService.InputBegan, function(input, gameProcessed)
+	if capturingMenuKey then
+		if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+			capturingMenuKey = false
+			keybindBanner.Visible = false
+			if input.KeyCode ~= Enum.KeyCode.Escape then
+				State["menu.keybind"] = input.KeyCode.Name
+				scheduleSave()
+			end
+		end
+		return
+	end
 	if gameProcessed then
 		return
 	end
-	if input.KeyCode == Enum.KeyCode.PageUp then
+	if input.KeyCode == resolveMenuKey() then
 		if UserInputService:GetFocusedTextBox() then
 			return
 		end
@@ -2208,6 +2262,7 @@ local farmState = {
 	manualGoal = nil,
 	hitId = nil,
 	combo = 0,
+	weaponIndex = 0,
 	hitCaptureInstalled = false,
 	noFruits = false,
 	auraNext = 0,
@@ -3511,14 +3566,75 @@ local function getAuraWeapon(char)
 	return current
 end
 
+local function getToolForType(char, weaponType)
+	local function matches(tool)
+		if not tool or not tool:IsA("Tool") then
+			return false
+		end
+		local tip = tool.ToolTip
+		if weaponType == "Melee" then
+			return tip == "Melee" or tip == "Combat" or tip == "Fighting Style"
+		elseif weaponType == "Sword" then
+			return tip == "Sword"
+		elseif weaponType == "Gun" then
+			return tip == "Gun"
+		elseif weaponType == "Blox Fruit" then
+			return tip == "Blox Fruit" or tip == "Demon Fruit" or tool:FindFirstChild("LeftClickRemote") ~= nil
+		end
+		return false
+	end
+	local current = char:FindFirstChildOfClass("Tool")
+	if matches(current) then
+		return current
+	end
+	local backpack = LocalPlayer:FindFirstChild("Backpack")
+	if backpack then
+		for _, tool in ipairs(backpack:GetChildren()) do
+			if matches(tool) then
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if hum then
+					pcall(function()
+						hum:EquipTool(tool)
+					end)
+				end
+				return tool
+			end
+		end
+	end
+	return nil
+end
+
+local function getEnabledWeaponTypes()
+	local list = {}
+	if State["farm.useMelee"] ~= false then
+		list[#list + 1] = "Melee"
+	end
+	if State["farm.useSword"] == true then
+		list[#list + 1] = "Sword"
+	end
+	if State["farm.useGun"] == true then
+		list[#list + 1] = "Gun"
+	end
+	if State["farm.useFruit"] == true then
+		list[#list + 1] = "Blox Fruit"
+	end
+	if #list == 0 then
+		list[1] = "Melee"
+	end
+	return list
+end
+
 local function performFastAttack(char, targets, radius)
 	if not char or not targets or #targets == 0 then
 		return
 	end
-	-- Equip the best melee/sword so RegisterHit uses its damage. Nothing is
-	-- swung: hits are delivered only through the remotes below (silent attack,
-	-- no swing animation, no virtual mouse click on the screen).
-	getAuraWeapon(char)
+	local types = getEnabledWeaponTypes()
+	farmState.weaponIndex = (farmState.weaponIndex % #types) + 1
+	local weaponType = types[farmState.weaponIndex]
+	local tool = getToolForType(char, weaponType)
+	if not tool and (weaponType == "Melee" or weaponType == "Sword") then
+		tool = getAuraWeapon(char)
+	end
 	if combatController then
 		pcall(function()
 			combatController.attacking = false
@@ -3550,25 +3666,71 @@ local function performFastAttack(char, targets, radius)
 			end
 		end
 	end
-	if primaryHead and #allParts > 0 then
-		-- Primary: encrypted RegisterHit (Common.764 / Id attribute)
-		encryptedRegisterHit(primaryHead, allParts)
-		-- Fallback: plain RegisterHit with session id
-		if netAttack and netHit then
-			local hitId = farmState.hitId
-			if not hitId then
-				local ok, generated = pcall(function()
-					return tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
-				end)
-				if ok then
-					hitId = generated
-				end
+	if not primaryHead or #allParts == 0 then
+		return
+	end
+
+	-- Melee / Sword / Fruit / Gun all use the encrypted hit packet for area damage.
+	encryptedRegisterHit(primaryHead, allParts)
+	if netAttack and netHit then
+		local hitId = farmState.hitId
+		if not hitId then
+			local ok, generated = pcall(function()
+				return tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+			end)
+			if ok then
+				hitId = generated
 			end
+		end
+		pcall(function()
+			netAttack:FireServer()
+			netHit:FireServer(primaryHead, allParts, {}, hitId)
+		end)
+	end
+
+	if weaponType == "Gun" and tool then
+		local cam = workspace.CurrentCamera
+		if cam then
 			pcall(function()
-				netAttack:FireServer()
-				netHit:FireServer(primaryHead, allParts, {}, hitId)
+				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, primaryHead.Position)
 			end)
 		end
+		pcall(function()
+			tool:Activate()
+		end)
+		local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
+		local shoot = net and (net:FindFirstChild("RE/ShootGunEvent") or net:FindFirstChild("ShootGunEvent"))
+		if shoot then
+			pcall(function()
+				shoot:FireServer(primaryHead.Position)
+			end)
+		end
+		if not visible and VirtualUser then
+			pcall(function()
+				local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+				VirtualUser:CaptureController()
+				VirtualUser:ClickButton1(Vector2.new(vp.X * 0.5, vp.Y * 0.5))
+			end)
+		end
+	elseif weaponType == "Blox Fruit" and tool then
+		local hrp = char:FindFirstChild("HumanoidRootPart")
+		local lcr = tool:FindFirstChild("LeftClickRemote")
+		if lcr and hrp then
+			for _, t in ipairs(targets) do
+				local part = t.head or t.part
+				if part and part.Parent then
+					local dir = part.Position - hrp.Position
+					if dir.Magnitude > 0.01 then
+						pcall(function()
+							lcr:FireServer(dir.Unit, 1)
+						end)
+					end
+				end
+			end
+		end
+		pcall(function()
+			tool:Activate()
+		end)
 	end
 end
 
@@ -4723,6 +4885,17 @@ pcall(function()
 	end
 end)
 
+local function removeDrawingObject(obj)
+	if obj then
+		pcall(function()
+			obj.Visible = false
+		end)
+		pcall(function()
+			obj:Remove()
+		end)
+	end
+end
+
 local function destroyEspEntry(entry)
 	if entry.highlight then
 		pcall(function()
@@ -4739,11 +4912,24 @@ local function destroyEspEntry(entry)
 			entry.boxGui:Destroy()
 		end)
 	end
-	if entry.tracer then
-		pcall(function()
-			entry.tracer:Remove()
-		end)
+	if entry.drawings then
+		for _, obj in ipairs(entry.drawings) do
+			removeDrawingObject(obj)
+		end
 	end
+end
+
+local function newDrawing(class)
+	if not hasDrawing then
+		return nil
+	end
+	local ok, obj = pcall(function()
+		return Drawing.new(class)
+	end)
+	if ok then
+		return obj
+	end
+	return nil
 end
 
 local function createEspEntry(model, part, color, isPlayer)
@@ -4753,7 +4939,7 @@ local function createEspEntry(model, part, color, isPlayer)
 		h.Name = "SashugaHookESP"
 		h.Adornee = model
 		h.FillColor = color
-		h.FillTransparency = 0.72
+		h.FillTransparency = 0.86
 		h.OutlineColor = color
 		h.OutlineSize = 2
 		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -4761,13 +4947,69 @@ local function createEspEntry(model, part, color, isPlayer)
 		entry.highlight = h
 	end)
 
+	if hasDrawing then
+		entry.usingDrawing = true
+		entry.boxFill = newDrawing("Square")
+		entry.box = newDrawing("Square")
+		entry.healthBg = newDrawing("Square")
+		entry.healthFill = newDrawing("Square")
+		entry.nameText = newDrawing("Text")
+		entry.infoText = newDrawing("Text")
+		entry.tracer = newDrawing("Line")
+		entry.drawings = {}
+		for _, key in ipairs({ "boxFill", "box", "healthBg", "healthFill", "nameText", "infoText", "tracer" }) do
+			local obj = entry[key]
+			if obj then
+				entry.drawings[#entry.drawings + 1] = obj
+				obj.Visible = false
+				if key == "boxFill" then
+					obj.Filled = true
+					obj.Transparency = 0.88
+					obj.Thickness = 0
+				elseif key == "box" then
+					obj.Filled = false
+					obj.Thickness = 1.5
+					obj.Transparency = 0.08
+				elseif key == "healthBg" then
+					obj.Filled = true
+					obj.Color = Color3.fromRGB(10, 10, 14)
+					obj.Transparency = 0.25
+					obj.Thickness = 0
+				elseif key == "healthFill" then
+					obj.Filled = true
+					obj.Transparency = 0
+					obj.Thickness = 0
+				elseif key == "nameText" then
+					obj.Center = true
+					obj.Outline = true
+					obj.OutlineColor = Color3.new(0, 0, 0)
+					obj.Size = 13
+					obj.Font = 2
+					obj.Transparency = 1
+				elseif key == "infoText" then
+					obj.Center = true
+					obj.Outline = true
+					obj.OutlineColor = Color3.new(0, 0, 0)
+					obj.Size = 11
+					obj.Font = 2
+					obj.Transparency = 1
+				elseif key == "tracer" then
+					obj.Thickness = 1.5
+					obj.Transparency = 0.25
+				end
+			end
+		end
+		return entry
+	end
+
+	-- Fallback for executors without Drawing: BillboardGui + Highlight
 	local gui = Instance.new("BillboardGui")
 	gui.Name = "SashugaHookESPText"
 	gui.AlwaysOnTop = true
 	gui.Adornee = part
-	gui.Size = UDim2.fromOffset(240, 46)
+	gui.Size = UDim2.fromOffset(260, 46)
 	gui.StudsOffset = Vector3.new(0, 3, 0)
-	gui.MaxDistance = 100000
+	gui.MaxDistance = 1e6
 	gui.Parent = part
 	local label = Instance.new("TextLabel")
 	label.BackgroundTransparency = 1
@@ -4789,57 +5031,47 @@ local function createEspEntry(model, part, color, isPlayer)
 	boxGui.AlwaysOnTop = true
 	boxGui.Adornee = part
 	boxGui.Size = UDim2.fromOffset(64, 86)
-	boxGui.MaxDistance = 100000
+	boxGui.MaxDistance = 1e6
 	boxGui.Parent = part
 	local box = Instance.new("Frame")
-	box.BackgroundTransparency = 1
+	box.BackgroundColor3 = color
+	box.BackgroundTransparency = 0.88
 	box.Size = UDim2.fromScale(1, 1)
 	box.Parent = boxGui
+	corner(box, 2)
 	local boxStroke = Instance.new("UIStroke")
 	boxStroke.Color = color
-	boxStroke.Thickness = 1.5
-	boxStroke.Transparency = 0.1
+	boxStroke.Thickness = 2
+	boxStroke.Transparency = 0.05
 	boxStroke.Parent = box
 	entry.boxGui = boxGui
 	entry.boxStroke = boxStroke
-
-	if hasDrawing then
-		local ok, line = pcall(function()
-			return Drawing.new("Line")
-		end)
-		if ok and line then
-			line.Color = color
-			line.Thickness = 1.5
-			line.Transparency = 0.25
-			line.Visible = false
-			entry.tracer = line
-		end
-	end
+	entry.usingDrawing = false
 	return entry
 end
 
 local function updateSuperVision(now)
-	if now - espLastUpdate < 0.1 then
+	if now - espLastUpdate < 0.05 then
 		return
 	end
 	espLastUpdate = now
 	local showPlayers = State["vision.players"] == true
 	local showMobs = State["vision.mobs"] == true
-	local maxDist = tonumber(State["vision.maxDistance"]) or 1500
+	local maxDist = tonumber(State["vision.maxDistance"]) or 15000
 	local char, hrp = getCharacter()
 	local cam = workspace.CurrentCamera
-	if not showPlayers and not showMobs then
+	local function clearAll()
 		for model, entry in pairs(espEntries) do
 			destroyEspEntry(entry)
 			espEntries[model] = nil
 		end
+	end
+	if not showPlayers and not showMobs then
+		clearAll()
 		return
 	end
 	if not char or not hrp or not cam then
-		for model, entry in pairs(espEntries) do
-			destroyEspEntry(entry)
-			espEntries[model] = nil
-		end
+		clearAll()
 		return
 	end
 
@@ -4877,7 +5109,7 @@ local function updateSuperVision(now)
 	end
 	if showMobs then
 		local active = detectActiveQuest()
-		local mobName = active and active.mob
+		local mobName = active and active.mob or farmState.ultimaMob
 		if not mobName and State["farm.autoQuest"] == true then
 			local desired = getDesiredQuest()
 			mobName = desired and desired.mob
@@ -4916,55 +5148,143 @@ local function updateSuperVision(now)
 		end
 	end
 
+	local vp = cam.ViewportSize
+	local screenCenterX = vp.X * 0.5
+	local showBoxes = State["vision.boxes"] ~= false
+	local showNames = State["vision.names"] ~= false
+	local showDistance = State["vision.distance"] ~= false
+	local showHealth = State["vision.health"] ~= false
+	local showTracers = State["vision.tracers"] == true
+
 	for model, t in pairs(targets) do
 		local entry = espEntries[model]
-		if not entry or entry.part ~= t.part or not entry.textGui or not entry.textGui.Parent then
+		local needsRebuild = not entry
+			or entry.part ~= t.part
+			or entry.usingDrawing ~= hasDrawing
+			or (not hasDrawing and (not entry.textGui or not entry.textGui.Parent))
+		if needsRebuild then
 			if entry then
 				destroyEspEntry(entry)
 			end
 			entry = createEspEntry(t.model, t.part, t.color, t.isPlayer)
 			espEntries[model] = entry
 		end
+
 		if entry.highlight then
 			pcall(function()
 				entry.highlight.FillColor = t.color
 				entry.highlight.OutlineColor = t.color
 			end)
 		end
-		if entry.textLabel then
-			local lines = {}
-			if State["vision.names"] ~= false then
-				table.insert(lines, tostring(t.name))
-			end
-			if State["vision.distance"] ~= false then
-				table.insert(lines, tostring(math.floor(t.dist + 0.5)) .. "m")
-			end
-			if State["vision.health"] ~= false and t.hum then
-				table.insert(lines, string.format("HP %d/%d", math.floor(t.hum.Health), math.floor(t.hum.MaxHealth)))
-			end
-			entry.textLabel.Text = table.concat(lines, "  |  ")
-			entry.textLabel.TextColor3 = t.color
-		end
-		if entry.boxGui then
-			entry.boxGui.Enabled = State["vision.boxes"] ~= false
-		end
-		if entry.boxStroke then
-			entry.boxStroke.Color = t.color
-		end
-		if entry.tracer then
-			if State["vision.tracers"] == true then
-				local screen, onScreen = cam:WorldToViewportPoint(t.part.Position)
-				if onScreen and screen.Z > 0 then
-					local vp = cam.ViewportSize
-					entry.tracer.From = Vector2.new(vp.X * 0.5, vp.Y)
-					entry.tracer.To = Vector2.new(screen.X, screen.Y)
-					entry.tracer.Color = t.color
-					entry.tracer.Visible = true
-				else
-					entry.tracer.Visible = false
+
+		if hasDrawing then
+			local okBB, cf, size = pcall(function()
+				return t.model:GetBoundingBox()
+			end)
+			local visible = false
+			if okBB and cf and size then
+				local topPos = cf.Position + Vector3.new(0, size.Y * 0.5, 0)
+				local bottomPos = cf.Position - Vector3.new(0, size.Y * 0.5, 0)
+				local top, topOn = cam:WorldToViewportPoint(topPos)
+				local bottom, bottomOn = cam:WorldToViewportPoint(bottomPos)
+				if top.Z > 0 and bottom.Z > 0 and topOn and bottomOn then
+					local height = math.abs(bottom.Y - top.Y)
+					local width = math.clamp(height * 0.58, 16, 500)
+					if height > 4 and top.X > -120 and top.X < vp.X + 120 and top.Y > -120 and top.Y < vp.Y + 120 then
+						visible = true
+						local x = top.X - width * 0.5
+						local y = top.Y
+						local cx = top.X
+						local cy = bottom.Y
+						if entry.boxFill then
+							entry.boxFill.Position = Vector2.new(x, y)
+							entry.boxFill.Size = Vector2.new(width, height)
+							entry.boxFill.Color = t.color
+							entry.boxFill.Visible = showBoxes
+						end
+						if entry.box then
+							entry.box.Position = Vector2.new(x, y)
+							entry.box.Size = Vector2.new(width, height)
+							entry.box.Color = t.color
+							entry.box.Visible = showBoxes
+						end
+						local hpRatio = 0
+						if t.hum and t.hum.MaxHealth > 0 then
+							hpRatio = math.clamp(t.hum.Health / t.hum.MaxHealth, 0, 1)
+						end
+						if entry.healthBg then
+							entry.healthBg.Position = Vector2.new(x - 7, y)
+							entry.healthBg.Size = Vector2.new(4, height)
+							entry.healthBg.Visible = showHealth and t.hum ~= nil
+						end
+						if entry.healthFill then
+							entry.healthFill.Position = Vector2.new(x - 7, y + height * (1 - hpRatio))
+							entry.healthFill.Size = Vector2.new(4, math.max(1, height * hpRatio))
+							if hpRatio > 0.5 then
+								entry.healthFill.Color = Color3.fromRGB(80, 230, 120)
+							elseif hpRatio > 0.25 then
+								entry.healthFill.Color = Color3.fromRGB(255, 200, 70)
+							else
+								entry.healthFill.Color = Color3.fromRGB(255, 70, 90)
+							end
+							entry.healthFill.Visible = showHealth and t.hum ~= nil
+						end
+						if entry.nameText then
+							entry.nameText.Position = Vector2.new(cx, y - 16)
+							entry.nameText.Text = tostring(t.name)
+							entry.nameText.Color = t.color
+							entry.nameText.Visible = showNames
+						end
+						if entry.infoText then
+							local parts = {}
+							if showDistance then
+								table.insert(parts, string.format("%dm", math.floor(t.dist + 0.5)))
+							end
+							if showHealth and t.hum then
+								table.insert(parts, string.format("HP %d/%d", math.floor(t.hum.Health), math.floor(t.hum.MaxHealth)))
+							end
+							entry.infoText.Text = table.concat(parts, "  |  ")
+							entry.infoText.Position = Vector2.new(cx, y + height + 3)
+							entry.infoText.Color = Color3.fromRGB(235, 230, 243)
+							entry.infoText.Visible = #parts > 0
+						end
+						if entry.tracer then
+							entry.tracer.From = Vector2.new(screenCenterX, vp.Y)
+							entry.tracer.To = Vector2.new(cx, cy)
+							entry.tracer.Color = t.color
+							entry.tracer.Visible = showTracers
+						end
+					end
 				end
-			else
-				entry.tracer.Visible = false
+			end
+			if not visible then
+				for _, key in ipairs({ "boxFill", "box", "healthBg", "healthFill", "nameText", "infoText", "tracer" }) do
+					local obj = entry[key]
+					if obj then
+						obj.Visible = false
+					end
+				end
+			end
+		else
+			if entry.textLabel then
+				local lines = {}
+				if showNames then
+					table.insert(lines, tostring(t.name))
+				end
+				if showDistance then
+					table.insert(lines, tostring(math.floor(t.dist + 0.5)) .. "m")
+				end
+				if showHealth and t.hum then
+					table.insert(lines, string.format("HP %d/%d", math.floor(t.hum.Health), math.floor(t.hum.MaxHealth)))
+				end
+				entry.textLabel.Text = table.concat(lines, "  |  ")
+				entry.textLabel.TextColor3 = t.color
+			end
+			if entry.boxGui then
+				entry.boxGui.Enabled = showBoxes
+			end
+			if entry.boxStroke then
+				entry.boxStroke.Color = t.color
 			end
 		end
 	end
@@ -4979,7 +5299,7 @@ if isBloxFruits then
 			if not ok then
 				farmWarn(err)
 			end
-			task.wait(0.1)
+			task.wait(0.05)
 		end
 	end)
 end
