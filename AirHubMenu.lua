@@ -1,12 +1,11 @@
 --!nonstrict
 --[[
-	Sanny hook — Blox Fruits Farm + UI build
+	Sanny hook — experience-aware menu
 	Owner: sahabartosh07-cpu
 	Co-owner: jonnypups
 
-	Compact two-column menu with Farm, Super Vision, Teleport, Custom Skins
-	and Functions. Aimbot, Visuals and Rivals are previews. Crosshair
-	includes the menu cursor setting.
+	Blox Fruits has its own four tabs. The Rivals preview is exclusive
+	to Rivals. Common controls and Functions are available everywhere.
 
 	Toggle menu: PageUp
 	Unload:      getgenv().SannyHook.Destroy()
@@ -31,6 +30,14 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local VERSION = "2027.01.08-hook"
 
+-- GameId is shared across an experience's places (including all three seas).
+local isBloxFruits = game.GameId == 994732206
+local gameLabel = isBloxFruits and "Blox Fruits" or (game.GameId == 6035872082 and "Rivals" or "Universal")
+local tabGame = {
+	farm = "Blox Fruits", vision = "Blox Fruits", teleport = "Blox Fruits",
+	custom = "Blox Fruits", rivals = "Rivals",
+}
+
 --// Environment
 
 local env = _G
@@ -51,7 +58,7 @@ elseif type(env.AirHubUI) == "table" and type(env.AirHubUI.Destroy) == "function
 	pcall(env.AirHubUI.Destroy)
 end
 
-print("[SannyHook] build " .. VERSION .. " loaded (Blox Fruits Farm)")
+print("[SannyHook] build " .. VERSION .. " loaded (" .. gameLabel .. ")")
 
 --// Menu palette. All dimensions below are in 1x design pixels.
 local function rgb(hex)
@@ -217,7 +224,7 @@ local function deserializeValue(s)
 end
 
 -- Only a valid read or a confirmed first run may enable disk writes.
-local config = { writable = false, dirty = false, pending = false, title = "Unnamed" }
+local config = { writable = false, dirty = false, pending = false, title = "Unnamed", inactive = {} }
 
 local function configStatus(status, message)
 	config.status = status
@@ -231,6 +238,10 @@ end
 local function saveConfig()
 	if not config.writable or not config.dirty then return end
 	local lines = {}
+	-- Round-trip other games' settings without activating them in this session.
+	for id, encoded in pairs(config.inactive) do
+		lines[#lines + 1] = id .. "=" .. encoded
+	end
 	for id, value in pairs(State) do
 		local encoded = serializeValue(value)
 		if encoded then
@@ -293,10 +304,15 @@ local function loadConfig()
 				configStatus("Read only", "Invalid settings. The existing file is protected.")
 				return
 			end
-			if Setters[id] then values[id] = value end
+			if Setters[id] then
+				values[id] = value
+			else
+				local owner = tabGame[id:match("^([^.]+)%.")]
+				if owner and owner ~= gameLabel then config.inactive[id] = encoded end
+			end
 		end
 	end
-	if next(values) == nil then
+	if next(values) == nil and next(config.inactive) == nil then
 		configStatus("Read only", "No usable settings. The existing file is protected.")
 		return
 	end
@@ -345,61 +361,64 @@ local scaleObj = create("UIScale", { Scale = 1, Parent = root })
 
 --// Farm notification overlay (independent from the menu window)
 
-local noFruitsBanner = create("Frame", {
-	Name = "NoFruitsBanner",
-	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, 0, 0.17, 0),
-	Size = UDim2.fromOffset(420, 82),
-	BackgroundColor3 = Theme.Black,
-	BackgroundTransparency = 0.18,
-	BorderSizePixel = 0,
-	Visible = false,
-	ZIndex = 300,
-	Parent = gui,
-})
-corner(noFruitsBanner, 12)
-stroke(noFruitsBanner, Theme.Danger, 2)
+local noFruitsBanner, sirenSound, blissSound, tungSound
+if isBloxFruits then
+	noFruitsBanner = create("Frame", {
+		Name = "NoFruitsBanner",
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.17, 0),
+		Size = UDim2.fromOffset(420, 82),
+		BackgroundColor3 = Theme.Black,
+		BackgroundTransparency = 0.18,
+		BorderSizePixel = 0,
+		Visible = false,
+		ZIndex = 300,
+		Parent = gui,
+	})
+	corner(noFruitsBanner, 12)
+	stroke(noFruitsBanner, Theme.Danger, 2)
 
-create("TextLabel", {
-	Name = "NoFruitsLabel",
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	Size = UDim2.fromScale(1, 1),
-	Text = "NO FRUITS",
-	Font = Enum.Font.GothamBlack,
-	TextSize = 38,
-	TextColor3 = Theme.Danger,
-	TextStrokeColor3 = Theme.Black,
-	TextStrokeTransparency = 0,
-	TextXAlignment = Enum.TextXAlignment.Center,
-	TextYAlignment = Enum.TextYAlignment.Center,
-	ZIndex = 301,
-	Parent = noFruitsBanner,
-})
+	create("TextLabel", {
+		Name = "NoFruitsLabel",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		Text = "NO FRUITS",
+		Font = Enum.Font.GothamBlack,
+		TextSize = 38,
+		TextColor3 = Theme.Danger,
+		TextStrokeColor3 = Theme.Black,
+		TextStrokeTransparency = 0,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		ZIndex = 301,
+		Parent = noFruitsBanner,
+	})
 
-local sirenSound = create("Sound", {
-	Name = "NoFruitsSiren",
-	Volume = 2,
-	Looped = false,
-	PlayOnRemove = false,
-	Parent = gui,
-})
+	sirenSound = create("Sound", {
+		Name = "NoFruitsSiren",
+		Volume = 2,
+		Looped = false,
+		PlayOnRemove = false,
+		Parent = gui,
+	})
 
-local blissSound = create("Sound", {
-	Name = "UltimaBliss",
-	Volume = 2,
-	Looped = false,
-	PlayOnRemove = false,
-	Parent = gui,
-})
+	blissSound = create("Sound", {
+		Name = "UltimaBliss",
+		Volume = 2,
+		Looped = false,
+		PlayOnRemove = false,
+		Parent = gui,
+	})
 
-local tungSound = create("Sound", {
-	Name = "TungSahurSound",
-	Volume = 2,
-	Looped = false,
-	PlayOnRemove = false,
-	Parent = gui,
-})
+	tungSound = create("Sound", {
+		Name = "TungSahurSound",
+		Volume = 2,
+		Looped = false,
+		PlayOnRemove = false,
+		Parent = gui,
+	})
+end
 
 --// Popups (dropdowns / color pickers are rendered above the window)
 
@@ -656,7 +675,7 @@ table.insert(TELEPORT_COLUMNS[2], { title = "Flight Controls", controls = {
 	Note("Flight speed is automatic."),
 } })
 
-local MENU = {
+local ALL_TABS = {
 	{
 		id = "farm",
 		title = "Farm",
@@ -986,7 +1005,7 @@ local MENU = {
 					Button("functions.copy", "Copy Script Page", "copy"),
 					Button("functions.exit", "Exit", "exit"),
 					Note("PageUp toggles the menu. Drag the top bar to move it."),
-					Note("Farm, Super Vision, Teleport, Custom Skins and Functions are active. Aimbot, Visuals and Rivals are previews. Crosshair includes the menu cursor option."),
+					Note("Game-specific tabs appear only in their own experience. Aimbot and Visuals are previews. Crosshair includes the menu cursor option."),
 					Note("Build: " .. VERSION),
 				} },
 			},
@@ -994,7 +1013,17 @@ local MENU = {
 	},
 }
 
---// Two-column menu. The data in MENU remains the single source of settings.
+-- Filter before building pages so search, navigation, restart and the public
+-- menu all use the same list. Put the current game's section before Common.
+local MENU = {}
+for _, tab in ipairs(ALL_TABS) do
+	if tabGame[tab.id] == gameLabel then table.insert(MENU, tab) end
+end
+for _, tab in ipairs(ALL_TABS) do
+	if not tabGame[tab.id] then table.insert(MENU, tab) end
+end
+
+--// Two-column menu
 local restoreButton, animateVisibility, paintFruitHeader
 do
 	local C, off, dim = Theme, UDim2.fromOffset, UDim2.new
@@ -1458,25 +1487,28 @@ do
 	edge(body,rgb("1A1B1E"))
 	local head=box(body,"Header",0,0,628,55,nil,nil,4)
 	local rule=box(head,"Rule",10,54,608,1,rgb("171820"))
-	-- Mirror the existing status clock. No second counter or extra map scans.
-	local fruitHud=box(head,"FruitTimer",270,11,282,32,nil,nil,3)
-	local dial=box(fruitHud,"Clock",7,9,14,14,nil,7)
-	stroke(dial,C.Accent,1.5)
-	line(dial,7,3,7,7,1,C.AccentBright)
-	line(dial,7,7,10,9,1,C.AccentBright)
-	text(fruitHud,"Фрукт через",31,0,84,32,13,C.Text)
-	local timeLeft=text(fruitHud,"≈ --:--",115,0,63,32,14,C.AccentBright,medium,center)
-	timeLeft.Name="Countdown"
-	box(fruitHud,"Separator",186,9,1,14,C.Edge)
-	local onMap=text(fruitHud,"На карте: —",200,0,82,32,12,C.TextSoft)
-	onMap.Name="OnMap"
-	paintFruitHeader=function(count,clock)
-		local displayTime="≈ "..clock
-		if timeLeft.Text~=displayTime then timeLeft.Text=displayTime end
-		local summary="На карте: "..tostring(count)
-		if onMap.Text~=summary then
-			onMap.Text=summary
-			ease(onMap,.2,{TextColor3=count>0 and C.White or C.TextSoft})
+	local fruitHud
+	if isBloxFruits then
+		-- Mirror the existing status clock. No second counter or extra map scans.
+		fruitHud=box(head,"FruitTimer",270,11,282,32,nil,nil,3)
+		local dial=box(fruitHud,"Clock",7,9,14,14,nil,7)
+		stroke(dial,C.Accent,1.5)
+		line(dial,7,3,7,7,1,C.AccentBright)
+		line(dial,7,7,10,9,1,C.AccentBright)
+		text(fruitHud,"Фрукт через",31,0,84,32,13,C.Text)
+		local timeLeft=text(fruitHud,"≈ --:--",115,0,63,32,14,C.AccentBright,medium,center)
+		timeLeft.Name="Countdown"
+		box(fruitHud,"Separator",186,9,1,14,C.Edge)
+		local onMap=text(fruitHud,"На карте: —",200,0,82,32,12,C.TextSoft)
+		onMap.Name="OnMap"
+		paintFruitHeader=function(count,clock)
+			local displayTime="≈ "..clock
+			if timeLeft.Text~=displayTime then timeLeft.Text=displayTime end
+			local summary="На карте: "..tostring(count)
+			if onMap.Text~=summary then
+				onMap.Text=summary
+				ease(onMap,.2,{TextColor3=count>0 and C.White or C.TextSoft})
+			end
 		end
 	end
 	local grip=hit(head,"Drag",248,0,325,54)
@@ -1511,7 +1543,7 @@ do
 	local rail=box(root,"Sidebar",1,1,168,611,C.Black,15,9)
 	logo(rail,14,9,false)
 	text(rail,"Sanny Hook",59,9,106,21,14,C.White,medium)
-	text(rail,"Blox Fruits",59,29,100,14,9,C.TextMuted)
+	text(rail,gameLabel,59,29,100,14,9,C.TextMuted)
 	box(rail,"Rule",9,54,150,1,rgb("14171E"))
 	local nav=scroll(rail,"Navigation",5,55,161,500)
 	nav.ScrollBarThickness=0
@@ -1527,7 +1559,7 @@ do
 	logo(restoreButton,5,5,false)
 
 	local navY=6
-	local groups={farm="BLOX FRUITS",aimbot="COMMON",functions="EXTENSIONS"}
+	local groups={farm="BLOX FRUITS",rivals="RIVALS",aimbot="COMMON",functions="EXTENSIONS"}
 	local function buildTab(tab)
 		if groups[tab.id] then
 			if navY>6 then navY=navY+9 end
@@ -1794,9 +1826,11 @@ do
 		local panelW=width-(narrow and 0 or SIDE_W)-2
 		body.Position=off(narrow and 1 or SIDE_W+1,1)
 		body.Size=off(panelW,height-2)
-		headerH=narrow and 82 or 55
+		headerH=(narrow and fruitHud) and 82 or 55
 		head.Size=off(panelW,headerH)
-		fruitHud.Position=narrow and off(math.floor((panelW-282)/2),45) or off(270,11)
+		if fruitHud then
+			fruitHud.Position=narrow and off(math.floor((panelW-282)/2),45) or off(270,11)
+		end
 		rule.Position=off(10,headerH-1)
 		rule.Size=off(panelW-20,1)
 		rail.Size=off(168,height-2)
@@ -3786,21 +3820,23 @@ local function farmTick()
 	end
 end
 
-task.spawn(function()
-	while not destroyed do
-		local ok, err = pcall(farmTick)
-		if not ok then
-			farmWarn(err)
+if isBloxFruits then
+	task.spawn(function()
+		while not destroyed do
+			local ok, err = pcall(farmTick)
+			if not ok then
+				farmWarn(err)
+			end
+			pcall(updateFarmStatus, os.clock())
+			task.wait(0.05)
 		end
-		pcall(updateFarmStatus, os.clock())
-		task.wait(0.05)
-	end
-	if farmState.ultimaWasOn then
-		stopBliss()
-	end
-	pcall(cancelFly)
-	pcall(setNoclip, false)
-end)
+		if farmState.ultimaWasOn then
+			stopBliss()
+		end
+		pcall(cancelFly)
+		pcall(setNoclip, false)
+	end)
+end
 
 --// Super Vision (ESP Players + Quest Mobs)
 
@@ -4062,15 +4098,17 @@ end
 
 --// Manual island flight + Tung Tung Tung Sahur morph
 
-task.spawn(function()
-	while not destroyed do
-		local ok, err = pcall(updateSuperVision, os.clock())
-		if not ok then
-			farmWarn(err)
+if isBloxFruits then
+	task.spawn(function()
+		while not destroyed do
+			local ok, err = pcall(updateSuperVision, os.clock())
+			if not ok then
+				farmWarn(err)
+			end
+			task.wait(0.1)
 		end
-		task.wait(0.1)
-	end
-end)
+	end)
+end
 
 local function startManualTrip(pos)
 	cancelFly()
