@@ -5779,7 +5779,96 @@ function MorphStudio.init()
 
 	-- Six original, periodic dance tracks in costume space. Slots 3/6 are two different steps.
 	local rates={102,86,124,132,78,116}
+	-- Slot 4: a two-beat hop, knee tuck, outward flick and rebound. The
+	-- costume has four weighted limbs; add virtual hinges only for this pose.
+	-- Coordinates are in the rest pose, before either centering or scaling.
+	local v=Vector3.new
+	local kickRig={
+		bunny={
+			hinges={v(-.72,1.44,-.09),v(.60,1.44,-.05),v(-.79,3.34,.04),v(.56,3.34,.04)},
+			raise=v(.983,-1.405,-1.005),fold=v(.706,-.484,-.288),
+			rest=v(-.452,.161,.746),brace=v(.993,-.546,-1.387),
+			mark=v(.045,5.08,-.80),hip=2.66,
+		},
+		talia={
+			hinges={v(-.37,1.88,.03),v(.35,1.88,0),v(-.665,3.615,.01),v(.665,3.615,.01)},
+			raise=v(1.10,-1.141,-1.008),fold=v(.821,-.35,-.358),
+			rest=v(-.567,.20,.723),brace=v(.93,-.273,-1.127),
+			mark=v(.08,5.63,-.78),hip=3.12,
+		},
+		bat={
+			hinges={v(-.38,1.55,.12),v(.48,1.52,.18),v(-1.08,3.59,.18)},
+			raise=v(1.225,-1.285,-.732),fold=v(.54,-.015,-.499),
+			rest=v(.04,0,.33),mark=v(.12,6.08,-1.24),hip=2.42,
+		},
+		claw={
+			hinges={v(-.78,1.97,-.84),v(.78,1.97,-.84),v(-1.47,3.70,-1.49)},
+			raise=v(.784,-.177,-.534),fold=v(1.139,.286,1.222),
+			rest=v(.09,0,.28),mark=v(.19,6.27,-3.28),hip=3.55,
+		},
+		cast={hinges={v(-.27,.50,.04),v(.27,.50,.04)},raise=v(2.12,-.34,.15),
+			rest=v(.34,0,-.17),mark=v(-.22,3.17,-1.41),hip=.86},
+		bite={raise=v(1.37,0,-.56),rest=v(.37,0,.47),mark=v(.24,4.52,-2.16),hip=2.22},
+		dive={raise=Vector3.zero,rest=Vector3.zero,mark=v(.24,4.99,-1.84),hip=2.22},
+	}
+	local function angles(a,w)
+		return CFrame.Angles(a.X*w,a.Y*w,a.Z*w)
+	end
+	local function hop(time,style,scale)
+		local rig=kickRig[style]
+		local ticks=time*rates[4]/60
+		local u=ticks%1
+		local side=ticks%2<1 and -1 or 1
+		local mix=smooth(time/.17)
+		local shift=side*math.sin(math.pi*u)*mix
+		local rise=4*u*(1-u)*mix
+		local stride=style=="cast" and .62 or 1
+		local waist=rig.hip*scale
+		local body=CFrame.new(-.215*shift*scale*stride,waist+.405*rise*scale*stride,0)
+			*CFrame.Angles(.055*rise,.145*shift,.106*shift)*CFrame.new(0,-waist,0)
+		return body,u,side,mix
+	end
+	local function kickPose(time,style,scale)
+		local body,u,side,mix=hop(time,style,scale)
+		local rig=kickRig[style]
+		local lift=smooth(u/.29)-smooth((u-.61)/.39)
+		local flick=smooth((u-.24)/.23)-smooth((u-.54)/.25)
+		local coil=lift*(1-.83*flick)
+		local height=style=="claw" and .81 or 1
+		local swing=CFrame.Angles(0,-side*(.43*lift+.16*flick),0)
+			*CFrame.Angles(height*(1.04*lift+.25*flick),0,side*(.17*lift+.11*flick))
+		local support=CFrame.Angles(.075*lift,0,-side*.055*lift)
+		local bend=-(style=="claw" and .58 or 1.12)*coil
+		local left,right=angles(rig.raise,mix),angles(rig.rest,mix)
+		if side<0 then return body,left,right,swing,support,bend,0,mix end
+		return body,left,right,support,swing,0,bend,mix
+	end
+
+	-- Bin once at import. A few shared transforms blend each bend across the
+	-- joint instead of computing a rotation for each vertex on every tick.
+	local bands=12
+	local function bendSlot(style,joint,y,rigid)
+		local hinges=kickRig[style].hinges
+		local pivot=hinges and hinges[joint]
+		if not pivot then return joint end
+		if rigid then return y<pivot.Y-.025 and joint+4*bands or joint end
+		local width=style=="cast" and .14 or style=="claw" and .52 or .30
+		return joint+4*math.floor(.5+bands*smooth(.5+(pivot.Y-y)/width))
+	end
+	local function bendPose(frames,def,detail,origin,scale,lk,rk,mix)
+		local rig=kickRig[def.style]
+		for joint,hinge in ipairs(rig.hinges) do
+			local p=detail and (hinge-def.center) or (hinge*scale-origin)
+			local before,after=frames[joint]*CFrame.new(p),CFrame.new(-p)
+			local bend=joint==1 and v(lk,0,0) or joint==2 and v(rk,0,0)
+				or (joint==3 and rig.fold or rig.brace)*mix
+			for i=1,bands do
+				frames[joint+4*i]=bend==Vector3.zero and frames[joint] or before*angles(bend,i/bands)*after
+			end
+		end
+	end
 	local function dancePose(id,time,style,scale)
+		if id==4 then return kickPose(time,style,scale) end
 		local phase=(time*rates[id]/120%1)*math.pi*2
 		local a,b=math.sin(phase),math.cos(phase)
 		local beat=math.sin(phase*2)
@@ -5804,11 +5893,6 @@ function MorphStudio.init()
 			l=A(.35+.58*b,.09,-.96+.34*a)
 			r=A(.35-.58*b,-.09,.96+.34*a)
 			lk,rk=A(.87*math.max(0,a),0,-.13),A(.87*math.max(0,-a),0,.13)
-		elseif id==4 then
-			x,y,turn,roll=.23*a,.22*math.abs(beat),.27*b,.1*a
-			l=A(1.94+.28*beat,.24,-.47)
-			r=A(.25-.35*b,-.17,.54)
-			lk,rk=A(1.04*math.max(0,a),0,-.32),A(1.04*math.max(0,-a),0,.32)
 		elseif id==5 then
 			-- Rotate toward the centre line from either shoulder.
 			local clap=smooth((beat+.45)/1.32)
@@ -5916,6 +6000,25 @@ function MorphStudio.init()
 				local phase=t*rates[dance]*math.pi/60
 				local beat=math.max(0,math.sin(phase))
 				local v=Vector3.new
+				if dance==4 then
+					-- The hands have no finger bones. Trace an L next to the raised
+					-- hand using the existing lights; the last six accent the kick.
+					local body,u,side,mix=hop(t,style,1)
+					local mark=kickRig[style].mark
+					local gap=(style=="bat" or style=="claw") and .106 or .076
+					for i=1,10 do
+						local pin=v(-math.max(0,i-6)*gap,math.max(0,6-i)*gap,0)
+						dot(i,body*(mark+pin),gap*1.41,mix,true)
+					end
+					local pulse=smooth((u-.17)/.26)-smooth((u-.59)/.32)
+					local reach=style=="cast" and .55 or 1
+					for i=1,6 do
+						local f=(i-1)/5
+						local p=v(side*(.97+1.79*f),.31+1.23*f*f+.58*pulse,-.64-1.42*f)
+						dot(10+i,body*(p*reach),.065+.08*f,pulse*(.35+.60*f),i%2==0)
+					end
+					return
+				end
 				local h=style=="cast" and 2 or style=="claw" and 4 or 3.55
 				for i=1,16 do
 					local angle=i*math.pi/8
@@ -5934,10 +6037,6 @@ function MorphStudio.init()
 						p=v(s*math.sin(angle)^3,h+1+s*(.81*math.cos(angle)-.31*math.cos(2*angle)-.13*math.cos(3*angle)-.07*math.cos(4*angle)),-2.61)
 					elseif dance==3 then
 						p=v(2.38*math.cos(a),.25+1.31*math.abs(math.sin(phase+angle)),2.38*math.sin(a))
-					elseif dance==4 then
-						local u=(t*1.6+i*.31)%1
-						p=v((i%2==0 and 1 or -1)*(1.3+u),u*2.7,-.25+1.41*math.cos(angle*3))
-						alpha=1-u
 					elseif dance==5 then
 						local r=.48+1.03*beat
 						p=v(r*math.sin(angle),h+r*math.cos(angle),style=="claw" and -5.2 or style=="cast" and -1 or -2.18)
@@ -6326,7 +6425,8 @@ function MorphStudio.init()
 						cf=base*(sign<0 and left or right)
 					elseif joint=="wing" or joint=="prop" then
 						local pivot=CFrame.new(sign*2,.24,0)
-						cf=pivot*CFrame.Angles(0,0,sign*.285*math.sin(seconds*5))*pivot:Inverse()*base
+						local flap=dance==4 and (sign<0 and .63 or .24)*math.sin(seconds*rates[4]*math.pi/60) or .285*math.sin(seconds*5)
+						cf=pivot*CFrame.Angles(0,0,sign*flap)*pivot:Inverse()*base
 						if joint=="prop" then cf=cf*CFrame.Angles(0,0,sign*seconds*7) end
 					elseif joint=="tail" then cf=CFrame.Angles(0,.35*math.sin(seconds*5),0)*base
 					elseif joint=="jaw" or joint=="teeth" then cf=pivot*CFrame.Angles(-.17*(1+math.sin(seconds*7)),0,0)*pivot:Inverse()*base end
@@ -6407,7 +6507,7 @@ function MorphStudio.init()
 			local joint,weight = u8(bytes,p+13),u8(bytes,p+14)
 			if def.rig then joint,weight=def.rig(xyz) end
 			if joint>0 and weight>0 and def.pivots and def.pivots[joint] then
-				anim[#anim+1]={verts[i],joint,xyz-center,weight/255,normals[i],normal}
+				anim[#anim+1]={verts[i],joint,xyz-center,weight/255,normals[i],normal,bendSlot(def.style,joint,xyz.Y)}
 			end
 			if i%1000==999 then pause() end
 		end
@@ -6468,9 +6568,10 @@ function MorphStudio.init()
 			local body,left,right=identity,identity,identity
 			local blend=0
 			local leftLeg,rightLeg=identity,identity
+			local kneeL,kneeR,armMix
 			if motion or dance then
 				if motion then body,left,right,leftLeg,rightLeg=movementPose(motion,t,def.style,scale,preview)
-				else body,left,right,leftLeg,rightLeg=dancePose(dance,seconds,def.style,scale) end
+				else body,left,right,leftLeg,rightLeg,kneeL,kneeR,armMix=dancePose(dance,seconds,def.style,scale) end
 				body=CFrame.new(-origin)*body*CFrame.new(origin)
 				blend=1
 				amount=0
@@ -6502,21 +6603,38 @@ function MorphStudio.init()
 				local extra=i==3 and left or i==4 and right or i==1 and leftLeg or rightLeg
 				frames[i]=(amount==0 and blend==0) and identity or (CFrame.new(p+up)*extra*CFrame.Angles(angle,0,0)*CFrame.new(-p))
 			end
+			if dance==4 then bendPose(frames,def,detail,origin,scale,kneeL,kneeR,armMix) end
 			local bob=detail and math.sin(phase)^2*amount*.04*scale or 0
 			local anchor=CFrame.new(0,bob,0)*body
 			for _,entry in ipairs(owned.visor) do entry[1].C0=anchor*entry[3] end
 			if owned.pieces then
 				for _,piece in ipairs(owned.pieces) do
 					local mesh=piece.mesh
-					for _,point in ipairs(piece.anim) do
-						local joint,base,weight=point[2],point[3],point[4]
-						local transform=frames[joint]
-						local p=transform*base
-						mesh:SetPosition(point[1],(weight==1 and p or base:Lerp(p,weight))-piece.center)
-						if point[5] and (dance or t) then
-							local normal=point[6]
-							local rotated=transform:VectorToWorldSpace(normal)
-							mesh:SetNormal(point[5],weight==1 and rotated or normal:Lerp(rotated,weight).Unit)
+					-- The body weld moves independently; only rewrite joints whose local pose changed.
+					for slot,group in pairs(piece.anim) do
+						local transform=frames[dance==4 and slot or group.joint]
+						local move=group.lastPosition~=transform
+						local shade=group.normalIds and (dance or t) and group.lastNormal~=transform
+						if move or shade then
+							local ids,positions,weights=group.ids,group.positions,group.weights
+							if move then
+								local center=piece.center
+								for i,id in ipairs(ids) do
+									local base,weight=positions[i],weights[i]
+									local p=transform*base
+									mesh:SetPosition(id,(weight==1 and p or base:Lerp(p,weight))-center)
+								end
+								group.lastPosition=transform
+							end
+							if shade then
+								local normals=group.normals
+								for i,id in ipairs(group.normalIds) do
+									local normal,weight=normals[i],weights[i]
+									local rotated=transform:VectorToWorldSpace(normal)
+									mesh:SetNormal(id,weight==1 and rotated or normal:Lerp(rotated,weight).Unit)
+								end
+								group.lastNormal=transform
+							end
 						end
 					end
 					piece.weld.C0=anchor*piece.offset
@@ -6525,7 +6643,7 @@ function MorphStudio.init()
 				local mesh=owned.mesh
 				for _,point in ipairs(anim) do
 					local joint,base,weight=point[2],point[3],point[4]
-					local transform=frames[joint]
+					local transform=frames[dance==4 and point[7] or joint]
 					local target=transform*base
 					mesh:SetPosition(point[1],weight==1 and target or base:Lerp(target,weight))
 					if dance or t then
@@ -6537,7 +6655,11 @@ function MorphStudio.init()
 				owned.weld.C0=anchor*owned.offset
 			else
 				for _,entry in ipairs(moving) do
-					entry[1].C0=body*frames[entry[2]]*entry[3]
+					local joint=entry[2]
+					if dance==4 and joint>0 then
+						joint=bendSlot(def.style,joint,(entry[3].Position.Y+floor)/scale,true)
+					end
+					entry[1].C0=body*frames[joint]*entry[3]
 				end
 			end
 		end
@@ -6569,7 +6691,8 @@ function MorphStudio.init()
 		local section={mesh=mesh,center=center,anim={}}
 		table.insert(owned.pieces,section)
 		local function pause() task.wait();assert(live(),"Cancelled") end
-		local verts,uv,normals={},{},{}
+		local verts=table.create(nv)
+		local uv,normals=not outline and table.create(nv),not outline and table.create(nv)
 		for k=0,nv-1 do
 			local p=16+stride*k
 			local pos=vector(p)
@@ -6583,17 +6706,31 @@ function MorphStudio.init()
 				uv[k]=mesh:AddUV(Vector2.new(buffer.readu16(bytes,p+17)/65535,buffer.readu16(bytes,p+19)/65535))
 			end
 			if joint>0 and influence>0 then
-				table.insert(section.anim,{verts[k],joint,pos,influence,normals[k],normal})
+				-- Keep dense per-joint arrays instead of a separate table per animated vertex.
+				local slot=bendSlot("bunny",joint,pos.Y)
+				local group=section.anim[slot]
+				if not group then
+					group={joint=joint,ids={},positions={},weights={}}
+					if not outline then group.normalIds,group.normals={},{} end
+					section.anim[slot]=group
+				end
+				local n=#group.ids+1
+				group.ids[n],group.positions[n],group.weights[n]=verts[k],pos,influence
+				if not outline then group.normalIds[n],group.normals[n]=normals[k],normal end
 			end
 			if k%1600==1599 then pause() end
 		end
+		-- EditableMesh consumes these triples synchronously.
+		local faceNormals,faceUVs={},{}
 		for i=0,nt-1 do
 			local p=offset+6*i
 			local a,b,c=buffer.readu16(bytes,p),buffer.readu16(bytes,p+2),buffer.readu16(bytes,p+4)
 			local face=mesh:AddTriangle(verts[a],verts[b],verts[c])
 			if not outline then
-				mesh:SetFaceNormals(face,{normals[a],normals[b],normals[c]})
-				mesh:SetFaceUVs(face,{uv[a],uv[b],uv[c]})
+				faceNormals[1],faceNormals[2],faceNormals[3]=normals[a],normals[b],normals[c]
+				mesh:SetFaceNormals(face,faceNormals)
+				faceUVs[1],faceUVs[2],faceUVs[3]=uv[a],uv[b],uv[c]
+				mesh:SetFaceUVs(face,faceUVs)
 			end
 			if i%1600==1599 then pause() end
 		end
