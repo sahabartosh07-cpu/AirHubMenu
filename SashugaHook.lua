@@ -30,7 +30,7 @@ end
 
 local PROJECT = {
 	name = "Sashuga Hook",
-	version = "2027.01.10-hook",
+	version = "2027.01.11-hook",
 	tag = "[Sashuga Hook] ",
 	cursor = "SashugaHook_Cursor",
 	-- The primary key is first. Keep aliases so older menus still unload cleanly.
@@ -700,6 +700,11 @@ table.insert(TELEPORT_COLUMNS[2], { title = "Flight Controls", controls = {
 	Note("Click any island to fly there with smooth flight and Noclip."),
 	Note("Sea 2 and Sea 3 islands work only when you are in that sea."),
 	Note("Flight speed is automatic."),
+} })
+table.insert(TELEPORT_COLUMNS[2], { title = "Gacha", controls = {
+	Toggle("tp.autoGacha", "Auto Gacha", false),
+	Slider("tp.gachaDelay", "Gacha Delay (ms)", 200, 10000, 1000, 0),
+	Note("Automatically uses the Cousin Buy gacha roll."),
 } })
 
 local STAT_OPTIONS = { "Melee", "Defense", "Sword", "Gun", "Blox Fruit" }
@@ -2254,6 +2259,7 @@ local farmState = {
 	flyBestDist = 0,
 	flyStartedAt = 0,
 	flightBlockedUntil = 0,
+	nextGacha = 0,
 	hoverHeld = false,
 	hoverPos = nil,
 	autoFlySpeed = 120,
@@ -3680,22 +3686,25 @@ local function performFastAttack(char, targets, radius)
 	end
 
 	-- Melee / Sword / Fruit / Gun all use the encrypted hit packet for area damage.
-	encryptedRegisterHit(primaryHead, allParts)
-	if netAttack and netHit then
-		local hitId = farmState.hitId
-		if not hitId then
-			local ok, generated = pcall(function()
-				return tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
-			end)
-			if ok then
-				hitId = generated
+	local function sendAreaHit()
+		encryptedRegisterHit(primaryHead, allParts)
+		if netAttack and netHit then
+			local hitId = farmState.hitId
+			if not hitId then
+				local ok, generated = pcall(function()
+					return tostring(LocalPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+				end)
+				if ok then
+					hitId = generated
+				end
 			end
+			pcall(function()
+				netAttack:FireServer()
+				netHit:FireServer(primaryHead, allParts, {}, hitId)
+			end)
 		end
-		pcall(function()
-			netAttack:FireServer()
-			netHit:FireServer(primaryHead, allParts, {}, hitId)
-		end)
 	end
+	sendAreaHit()
 
 	if weaponType == "Gun" and tool then
 		local cam = workspace.CurrentCamera
@@ -3721,6 +3730,9 @@ local function performFastAttack(char, targets, radius)
 				VirtualUser:ClickButton1(Vector2.new(vp.X * 0.5, vp.Y * 0.5))
 			end)
 		end
+		-- Fallback so Gun mode deals area damage exactly like Melee.
+		getAuraWeapon(char)
+		sendAreaHit()
 	elseif weaponType == "Blox Fruit" and tool then
 		local hrp = char:FindFirstChild("HumanoidRootPart")
 		local lcr = tool:FindFirstChild("LeftClickRemote")
@@ -3740,6 +3752,9 @@ local function performFastAttack(char, targets, radius)
 		pcall(function()
 			tool:Activate()
 		end)
+		-- Fallback so Blox Fruit mode deals area damage exactly like Melee.
+		getAuraWeapon(char)
+		sendAreaHit()
 	end
 end
 
@@ -4725,6 +4740,16 @@ end
 
 local function farmTick()
 	local now = os.clock()
+	if State["tp.autoGacha"] == true and now >= (farmState.nextGacha or 0) then
+		local delay = math.clamp(tonumber(State["tp.gachaDelay"]) or 1000, 200, 10000) / 1000
+		farmState.nextGacha = now + delay
+		local commF = getCommF()
+		if commF then
+			pcall(function()
+				commF:InvokeServer("Cousin", "Buy")
+			end)
+		end
+	end
 	local ultimaOn = State["farm.ultima"] == true
 	if ultimaOn ~= farmState.ultimaWasOn then
 		farmState.ultimaWasOn = ultimaOn
@@ -4955,7 +4980,7 @@ local function createEspEntry(model, part, color, isPlayer)
 		h.Name = "SashugaHookESP"
 		h.Adornee = model
 		h.FillColor = color
-		h.FillTransparency = 0.86
+		h.FillTransparency = 0.92
 		h.OutlineColor = color
 		h.OutlineSize = 2
 		h.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -5194,82 +5219,76 @@ local function updateSuperVision(now)
 		end
 
 		if hasDrawing then
-			local okBB, cf, size = pcall(function()
-				return t.model:GetBoundingBox()
-			end)
+			local headPart = t.model:FindFirstChild("Head") or t.part
+			local rootPart = t.model:FindFirstChild("HumanoidRootPart") or t.part
+			local topPos = headPart and (headPart.Position + Vector3.new(0, 0.7, 0)) or (t.part.Position + Vector3.new(0, 3, 0))
+			local bottomPos = rootPart and (rootPart.Position - Vector3.new(0, 3.0, 0)) or (t.part.Position - Vector3.new(0, 3, 0))
+			local top, topOn = cam:WorldToViewportPoint(topPos)
+			local bottom, bottomOn = cam:WorldToViewportPoint(bottomPos)
 			local visible = false
-			if okBB and cf and size then
-				local topPos = cf.Position + Vector3.new(0, size.Y * 0.5, 0)
-				local bottomPos = cf.Position - Vector3.new(0, size.Y * 0.5, 0)
-				local top, topOn = cam:WorldToViewportPoint(topPos)
-				local bottom, bottomOn = cam:WorldToViewportPoint(bottomPos)
-				if top.Z > 0 and bottom.Z > 0 and topOn and bottomOn then
-					local height = math.abs(bottom.Y - top.Y)
-					local width = math.clamp(height * 0.58, 16, 500)
-					if height > 4 and top.X > -120 and top.X < vp.X + 120 and top.Y > -120 and top.Y < vp.Y + 120 then
-						visible = true
-						local x = top.X - width * 0.5
-						local y = top.Y
-						local cx = top.X
-						local cy = bottom.Y
-						if entry.boxFill then
-							entry.boxFill.Position = Vector2.new(x, y)
-							entry.boxFill.Size = Vector2.new(width, height)
-							entry.boxFill.Color = t.color
-							entry.boxFill.Visible = showBoxes
+			if top.Z > 0 and bottom.Z > 0 and topOn and bottomOn then
+				local height = math.clamp(math.abs(bottom.Y - top.Y), 8, 520)
+				local width = math.clamp(height * 0.55, 14, 420)
+				if top.X > -120 and top.X < vp.X + 120 and top.Y > -120 and top.Y < vp.Y + 120 then
+					visible = true
+					local x = top.X - width * 0.5
+					local y = top.Y
+					local cx = top.X
+					local cy = bottom.Y
+					if entry.boxFill then
+						entry.boxFill.Visible = false
+					end
+					if entry.box then
+						entry.box.Position = Vector2.new(x, y)
+						entry.box.Size = Vector2.new(width, height)
+						entry.box.Color = t.color
+						entry.box.Visible = showBoxes
+					end
+					local hpRatio = 0
+					if t.hum and t.hum.MaxHealth > 0 then
+						hpRatio = math.clamp(t.hum.Health / t.hum.MaxHealth, 0, 1)
+					end
+					if entry.healthBg then
+						entry.healthBg.Position = Vector2.new(x - 7, y)
+						entry.healthBg.Size = Vector2.new(4, height)
+						entry.healthBg.Visible = showHealth and t.hum ~= nil
+					end
+					if entry.healthFill then
+						entry.healthFill.Position = Vector2.new(x - 7, y + height * (1 - hpRatio))
+						entry.healthFill.Size = Vector2.new(4, math.max(1, height * hpRatio))
+						if hpRatio > 0.5 then
+							entry.healthFill.Color = Color3.fromRGB(80, 230, 120)
+						elseif hpRatio > 0.25 then
+							entry.healthFill.Color = Color3.fromRGB(255, 200, 70)
+						else
+							entry.healthFill.Color = Color3.fromRGB(255, 70, 90)
 						end
-						if entry.box then
-							entry.box.Position = Vector2.new(x, y)
-							entry.box.Size = Vector2.new(width, height)
-							entry.box.Color = t.color
-							entry.box.Visible = showBoxes
+						entry.healthFill.Visible = showHealth and t.hum ~= nil
+					end
+					if entry.nameText then
+						entry.nameText.Position = Vector2.new(cx, y - 16)
+						entry.nameText.Text = tostring(t.name)
+						entry.nameText.Color = t.color
+						entry.nameText.Visible = showNames
+					end
+					if entry.infoText then
+						local parts = {}
+						if showDistance then
+							table.insert(parts, string.format("%dm", math.floor(t.dist + 0.5)))
 						end
-						local hpRatio = 0
-						if t.hum and t.hum.MaxHealth > 0 then
-							hpRatio = math.clamp(t.hum.Health / t.hum.MaxHealth, 0, 1)
+						if showHealth and t.hum then
+							table.insert(parts, string.format("HP %d/%d", math.floor(t.hum.Health), math.floor(t.hum.MaxHealth)))
 						end
-						if entry.healthBg then
-							entry.healthBg.Position = Vector2.new(x - 7, y)
-							entry.healthBg.Size = Vector2.new(4, height)
-							entry.healthBg.Visible = showHealth and t.hum ~= nil
-						end
-						if entry.healthFill then
-							entry.healthFill.Position = Vector2.new(x - 7, y + height * (1 - hpRatio))
-							entry.healthFill.Size = Vector2.new(4, math.max(1, height * hpRatio))
-							if hpRatio > 0.5 then
-								entry.healthFill.Color = Color3.fromRGB(80, 230, 120)
-							elseif hpRatio > 0.25 then
-								entry.healthFill.Color = Color3.fromRGB(255, 200, 70)
-							else
-								entry.healthFill.Color = Color3.fromRGB(255, 70, 90)
-							end
-							entry.healthFill.Visible = showHealth and t.hum ~= nil
-						end
-						if entry.nameText then
-							entry.nameText.Position = Vector2.new(cx, y - 16)
-							entry.nameText.Text = tostring(t.name)
-							entry.nameText.Color = t.color
-							entry.nameText.Visible = showNames
-						end
-						if entry.infoText then
-							local parts = {}
-							if showDistance then
-								table.insert(parts, string.format("%dm", math.floor(t.dist + 0.5)))
-							end
-							if showHealth and t.hum then
-								table.insert(parts, string.format("HP %d/%d", math.floor(t.hum.Health), math.floor(t.hum.MaxHealth)))
-							end
-							entry.infoText.Text = table.concat(parts, "  |  ")
-							entry.infoText.Position = Vector2.new(cx, y + height + 3)
-							entry.infoText.Color = Color3.fromRGB(235, 230, 243)
-							entry.infoText.Visible = #parts > 0
-						end
-						if entry.tracer then
-							entry.tracer.From = Vector2.new(screenCenterX, vp.Y)
-							entry.tracer.To = Vector2.new(cx, cy)
-							entry.tracer.Color = t.color
-							entry.tracer.Visible = showTracers
-						end
+						entry.infoText.Text = table.concat(parts, "  |  ")
+						entry.infoText.Position = Vector2.new(cx, y + height + 3)
+						entry.infoText.Color = Color3.fromRGB(235, 230, 243)
+						entry.infoText.Visible = #parts > 0
+					end
+					if entry.tracer then
+						entry.tracer.From = Vector2.new(screenCenterX, vp.Y)
+						entry.tracer.To = Vector2.new(cx, cy)
+						entry.tracer.Color = t.color
+						entry.tracer.Visible = showTracers
 					end
 				end
 			end
