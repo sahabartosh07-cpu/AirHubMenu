@@ -2034,6 +2034,8 @@ local farmState = {
 	flyBestDist = 0,
 	flyStartedAt = 0,
 	flightBlockedUntil = 0,
+	hoverHeld = false,
+	hoverPos = nil,
 	autoFlySpeed = 120,
 	chestCollected = {},
 	chestTarget = nil,
@@ -2197,7 +2199,47 @@ local function getCharacter()
 	return char, hrp, hum
 end
 
+-- Hover hold: anchor the root part in place so gravity cannot pull the character
+-- down once it has arrived at the hover point (ULTIMA / waiting for mobs).
+local function releaseHover()
+	if not farmState.hoverHeld then
+		return
+	end
+	farmState.hoverHeld = false
+	farmState.hoverPos = nil
+	local char = LocalPlayer.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if hrp then
+		pcall(function()
+			hrp.Anchored = false
+			hrp.AssemblyLinearVelocity = Vector3.zero
+		end)
+	end
+end
+
+local function holdHover(pos)
+	local _, hrp = getCharacter()
+	if not hrp then
+		releaseHover()
+		return false
+	end
+	local ok = pcall(function()
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(pos)
+		hrp.Anchored = true
+	end)
+	if ok then
+		farmState.hoverHeld = true
+		farmState.hoverPos = pos
+	else
+		releaseHover()
+	end
+	return ok
+end
+
 local function cancelFly()
+	releaseHover()
 	if farmState.flyTween then
 		pcall(function()
 			farmState.flyTween:Cancel()
@@ -2259,7 +2301,7 @@ local function flyTo(pos, speed)
 	return false
 end
 
-local function travelTo(pos, speed, arriveDist)
+local function travelTo(pos, speed, arriveDist, hold)
 	local _, hrp = getCharacter()
 	if not hrp then
 		cancelFly()
@@ -2267,9 +2309,16 @@ local function travelTo(pos, speed, arriveDist)
 	end
 	local d = (hrp.Position - pos).Magnitude
 	if d <= (arriveDist or 5) then
+		if hold and farmState.hoverHeld and farmState.hoverPos and (farmState.hoverPos - pos).Magnitude <= 0.5 then
+			return true
+		end
 		cancelFly()
+		if hold then
+			holdHover(pos)
+		end
 		return true
 	end
+	releaseHover()
 	flyTo(pos, speed)
 	return false
 end
@@ -3537,7 +3586,7 @@ local function handleUltima(now, char, hrp)
 			farmState.statusTarget = "Quest area: " .. mobName
 			farmState.statusPhase = "ULTIMA waiting for mobs"
 		end
-		travelTo(goal, speed, 8)
+		travelTo(goal, speed, 8, true)
 		return
 	end
 
@@ -3582,7 +3631,7 @@ local function handleUltima(now, char, hrp)
 	end
 
 	local hoverPos = anchor + Vector3.new(0, height, 0)
-	local arrived = travelTo(hoverPos, speed, 6)
+	local arrived = travelTo(hoverPos, speed, 6, true)
 	farmState.statusTarget = target.Name .. (arrived and " (hover)" or " (flying)")
 	farmState.statusPhase = string.format("ULTIMA farm %d/%d // %s", farmState.ultimaKills, req, arrived and "attacking" or "flying")
 
