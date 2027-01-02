@@ -21,16 +21,9 @@ local CollectionService = game:GetService("CollectionService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local okVU, VirtualUser = pcall(function()
-	return game:GetService("VirtualUser")
-end)
-if not okVU then
-	VirtualUser = nil
-end
-
 local PROJECT = {
 	name = "Sashuga Hook",
-	version = "2027.01.11-hook",
+	version = "2027.01.12-hook",
 	tag = "[Sashuga Hook] ",
 	cursor = "SashugaHook_Cursor",
 	-- The primary key is first. Keep aliases so older menus still unload cleanly.
@@ -3544,13 +3537,14 @@ local function ensureCombat()
 	end
 end
 
+local function isMeleeOrSwordTip(tip)
+	return tip == "Melee" or tip == "Sword" or tip == "Fighting Style" or tip == "Combat"
+end
+
 local function getAuraWeapon(char)
 	local current = char:FindFirstChildOfClass("Tool")
-	if current then
-		local tip = current.ToolTip
-		if tip == "Melee" or tip == "Sword" then
-			return current
-		end
+	if current and isMeleeOrSwordTip(current.ToolTip) then
+		return current
 	end
 	local backpack = LocalPlayer:FindFirstChild("Backpack")
 	local best = nil
@@ -3559,10 +3553,10 @@ local function getAuraWeapon(char)
 		for _, tool in ipairs(backpack:GetChildren()) do
 			if tool:IsA("Tool") then
 				local tip = tool.ToolTip
-				if tip == "Melee" or tip == "Sword" then
+				if isMeleeOrSwordTip(tip) then
 					best = tool
 					break
-				elseif not fallback and tip ~= "Blox Fruit" and tip ~= "Gun" then
+				elseif not fallback and tip ~= "Blox Fruit" and tip ~= "Demon Fruit" and tip ~= "Gun" then
 					fallback = tool
 				end
 			end
@@ -3646,8 +3640,13 @@ local function performFastAttack(char, targets, radius)
 	local types = getEnabledWeaponTypes()
 	farmState.weaponIndex = (farmState.weaponIndex % #types) + 1
 	local weaponType = types[farmState.weaponIndex]
-	local tool = getToolForType(char, weaponType)
-	if not tool and (weaponType == "Melee" or weaponType == "Sword") then
+	-- Every mode uses the silent melee-style area hit (no swings, no clicks,
+	-- no camera aim). Sword mode equips a sword when one is available.
+	local tool = nil
+	if weaponType == "Sword" then
+		tool = getToolForType(char, "Sword")
+	end
+	if not tool then
 		tool = getAuraWeapon(char)
 	end
 	if combatController then
@@ -3705,57 +3704,9 @@ local function performFastAttack(char, targets, radius)
 		end
 	end
 	sendAreaHit()
-
-	if weaponType == "Gun" and tool then
-		local cam = workspace.CurrentCamera
-		if cam then
-			pcall(function()
-				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, primaryHead.Position)
-			end)
-		end
-		pcall(function()
-			tool:Activate()
-		end)
-		local net = ReplicatedStorage:FindFirstChild("Modules") and ReplicatedStorage.Modules:FindFirstChild("Net")
-		local shoot = net and (net:FindFirstChild("RE/ShootGunEvent") or net:FindFirstChild("ShootGunEvent"))
-		if shoot then
-			pcall(function()
-				shoot:FireServer(primaryHead.Position)
-			end)
-		end
-		if not visible and VirtualUser then
-			pcall(function()
-				local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-				VirtualUser:CaptureController()
-				VirtualUser:ClickButton1(Vector2.new(vp.X * 0.5, vp.Y * 0.5))
-			end)
-		end
-		-- Fallback so Gun mode deals area damage exactly like Melee.
-		getAuraWeapon(char)
-		sendAreaHit()
-	elseif weaponType == "Blox Fruit" and tool then
-		local hrp = char:FindFirstChild("HumanoidRootPart")
-		local lcr = tool:FindFirstChild("LeftClickRemote")
-		if lcr and hrp then
-			for _, t in ipairs(targets) do
-				local part = t.head or t.part
-				if part and part.Parent then
-					local dir = part.Position - hrp.Position
-					if dir.Magnitude > 0.01 then
-						pcall(function()
-							lcr:FireServer(dir.Unit, 1)
-						end)
-					end
-				end
-			end
-		end
-		pcall(function()
-			tool:Activate()
-		end)
-		-- Fallback so Blox Fruit mode deals area damage exactly like Melee.
-		getAuraWeapon(char)
-		sendAreaHit()
-	end
+	-- Gun and Blox Fruit modes intentionally reuse the exact same silent melee
+	-- hit path. Tool activation, LeftClickRemote, camera aim and clicks are not
+	-- used, so they cannot fail to register or trigger animations.
 end
 
 --// Auto Stat + Auto Saber
