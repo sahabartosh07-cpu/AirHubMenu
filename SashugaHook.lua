@@ -1572,15 +1572,21 @@ do
 			local caption=name
 			local label=text(row,caption,15,0,w-52,h,13,kind=="note" and C.TextSoft or C.Text)
 			if id=="custom.windMorph" then
-				-- The row opens the same picker as its three dots. Dismissing it does nothing.
-				local dots=hit(row,"Outfits",w-43,2,36,h-4)
+				-- Keep outfit selection separate from applying the current model.
+				label.Size=off(w-94,h)
+				local dots=hit(row,"Outfits",w-79,2,36,h-4)
 				for i=-1,1 do box(dots,"Dot",16+i*5,15,3,3,C.Text,2) end
 				local function choose()
 					if not Actions.windCurrent then return end
 					choices(dots,id,{"Off","Dress","Nurse","Bunnysuit"},Actions.windCurrent(),Actions.wind_morph,172)
 				end
 				dots.Activated:Connect(choose)
-				hit(row,"OutfitPicker",4,0,w-48,h,choose)
+				chevron(row,w-25,20,false,C.Text)
+				local function equip()
+					if Actions.wind_morph then Actions.wind_morph() end
+				end
+				hit(row,"ApplyMorph",w-43,2,36,h-4,equip)
+				hit(row,"ApplyWindranger",4,0,w-84,h,equip)
 				return data
 			end
 			chevron(row,w-25,20,false,C.Text)
@@ -7801,11 +7807,12 @@ Actions.bunny_morph = function()
 		warn(PROJECT.tag.."Could not equip Bunny Girl: "..tostring(reason))
 	end
 end
--- Selecting an outfit is the only way to equip Windranger. No saved default.
+-- The arrow reapplies the active outfit; a first click equips Dress.
 do
 	local outfits={Dress="WRDress",Nurse="WRNurse",Bunnysuit="WRSuit"}
 	Actions.windCurrent=function() return skinState.windOutfit or "Off" end
 	Actions.wind_morph=function(label)
+		if label==nil then label=skinState.windOutfit or "Dress" end
 		if label=="Off" then
 			if skinState.windOutfit then clearSkinMorph() end
 			return
