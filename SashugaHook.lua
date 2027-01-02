@@ -23,7 +23,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local PROJECT = {
 	name = "Sashuga Hook",
-	version = "2027.01.14-hook",
+	version = "2027.01.15-hook",
 	tag = "[Sashuga Hook] ",
 	cursor = "SashugaHook_Cursor",
 	-- The primary key is first. Keep aliases so older menus still unload cleanly.
@@ -1520,6 +1520,39 @@ do
 		local data={obj=row,divider=divider,spec=s,height=h}
 		local rebind
 		local function apply(value)
+			local weaponIds = { "farm.useMelee", "farm.useSword", "farm.useGun", "farm.useFruit" }
+			if id == weaponIds[1] or id == weaponIds[2] or id == weaponIds[3] or id == weaponIds[4] then
+				if value == true then
+					-- One attack mode at a time so enabling Fruit does not keep
+					-- Melee enabled from the default config.
+					for _, other in ipairs(weaponIds) do
+						if other ~= id then
+							if Setters[other] then
+								Setters[other](false)
+							else
+								State[other] = false
+							end
+						end
+					end
+				else
+					local anyOther = false
+					for _, other in ipairs(weaponIds) do
+						if other ~= id and State[other] == true then
+							anyOther = true
+							break
+						end
+					end
+					if not anyOther then
+						if id == "farm.useMelee" then
+							value = true
+						elseif Setters["farm.useMelee"] then
+							Setters["farm.useMelee"](true)
+						else
+							State["farm.useMelee"] = true
+						end
+					end
+				end
+			end
 			Setters[id](value)
 			scheduleSave()
 			if mode~="Global" and not activeSlider then filter() end
@@ -3642,9 +3675,6 @@ end
 
 local function getEnabledWeaponTypes()
 	local list = {}
-	if State["farm.useMelee"] ~= false then
-		list[#list + 1] = "Melee"
-	end
 	if State["farm.useSword"] == true then
 		list[#list + 1] = "Sword"
 	end
