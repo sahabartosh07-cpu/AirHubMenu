@@ -23,7 +23,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local PROJECT = {
 	name = "Sashuga Hook",
-	version = "2027.01.16-hook",
+	version = "2027.01.17-hook",
 	tag = "[Sashuga Hook] ",
 	cursor = "SashugaHook_Cursor",
 	-- The primary key is first. Keep aliases so older menus still unload cleanly.
@@ -724,7 +724,7 @@ local ALL_TABS = {
 					Toggle("farm.useSword", "Attack with Sword", false),
 					Toggle("farm.useGun", "Attack with Gun", false),
 					Toggle("farm.useFruit", "Attack with Blox Fruit", false),
-					Slider("farm.ultimaHeight", "Hover Height", 12, 150, 12, 0),
+					Slider("farm.ultimaHeight", "Hover Height", 6, 12, 10, 0),
 					Slider("farm.ultimaRadius", "Pull / Attack Radius", 100, 5000, 600, 0),
 					Slider("farm.ultimaAttackDelay", "Attack Delay (ms)", 30, 1000, 80, 0),
 					Textbox("farm.blissId", "Bliss Sound ID", "135106210449794"),
@@ -4626,7 +4626,11 @@ end
 local function handleUltima(now, char, hrp)
 	ensureCombat()
 	local speed = farmState.autoFlySpeed or 120
-	local height = math.clamp(tonumber(State["farm.ultimaHeight"]) or 12, 12, 150)
+	local rawHeight = tonumber(State["farm.ultimaHeight"]) or 10
+	if rawHeight < 6 or rawHeight > 12 then
+		rawHeight = 10
+	end
+	local height = math.clamp(rawHeight, 6, 12)
 	local radius = math.clamp(tonumber(State["farm.ultimaRadius"]) or 600, 100, 5000)
 	local attackDelay = math.clamp(tonumber(State["farm.ultimaAttackDelay"]) or 80, 30, 1000) / 1000
 	local desired = getDesiredQuest()
