@@ -23,7 +23,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local PROJECT = {
 	name = "Sashuga Hook",
-	version = "2027.01.15-hook",
+	version = "2027.01.16-hook",
 	tag = "[Sashuga Hook] ",
 	cursor = "SashugaHook_Cursor",
 	-- The primary key is first. Keep aliases so older menus still unload cleanly.
@@ -3663,6 +3663,7 @@ local function getToolForType(char, weaponType)
 				local hum = char:FindFirstChildOfClass("Humanoid")
 				if hum then
 					pcall(function()
+						tool:SetAttribute("Locks", nil)
 						hum:EquipTool(tool)
 					end)
 				end
@@ -3801,43 +3802,37 @@ local function performFastAttack(char, targets, radius)
 		local lcr = tool and (tool:FindFirstChild("LeftClickRemote") or tool:FindFirstChild("LeftClickRemote", true))
 		local fruitName = tool and tostring(tool.Name) or ""
 		if lcr then
-			-- Copied from the working Omgshit FastAttack fruit M1 logic.
+			-- Blox Fruits fruit M1 takes a direction vector and combo:
+			-- LeftClickRemote:FireServer(direction, combo, true).
+			-- Send the direction to each target instead of a fixed downward
+			-- vector; fixed vectors do not register on most fruits.
 			local normalClick = fruitName == "Light-Light" or fruitName == "Ice-Ice"
-			local fruitClick = fruitName == "Blade-Blade" or fruitName == "Gas-Gas"
 			if normalClick then
 				sendMeleeHit()
-				attacked = true
-			elseif fruitClick then
-				local hrp = char:FindFirstChild("HumanoidRootPart")
-				if hrp then
-					local sent = false
-					for _, t in ipairs(targets) do
-						local part = t.part or (t.model and t.model:FindFirstChild("HumanoidRootPart"))
-						if part and part.Parent then
-							local dir = part.Position - hrp.Position
-							if dir.Magnitude > 0.01 then
-								pcall(function()
-									lcr:FireServer(dir.Unit, combo)
-								end)
-								sent = true
-							end
+			end
+			local hrp = char:FindFirstChild("HumanoidRootPart")
+			local sent = false
+			if hrp then
+				for _, t in ipairs(targets) do
+					local part = t.part or (t.model and (t.model:FindFirstChild("HumanoidRootPart") or t.model:FindFirstChild("Head")))
+					if part and part.Parent then
+						local dir = part.Position - hrp.Position
+						local dist = dir.Magnitude
+						if dist > 0.01 and dist <= 120 then
+							pcall(function()
+								lcr:FireServer(dir.Unit, combo, true)
+							end)
+							sent = true
 						end
 					end
-					if not sent then
-						pcall(function()
-							lcr:FireServer(Vector3.new(0.01, -500, 0.01), 1, true)
-						end)
-					end
-					attacked = true
 				end
-			else
-				-- Most fruits use the in-place M1 click; this is the exact
-				-- silent fruit M1 packet used by current fast-attack scripts.
-				pcall(function()
-					lcr:FireServer(Vector3.new(0.01, -500, 0.01), 1, true)
-				end)
-				attacked = true
 			end
+			if not sent then
+				pcall(function()
+					lcr:FireServer(Vector3.new(0, -1, 0), 1, true)
+				end)
+			end
+			attacked = true
 		else
 			-- Rare fruit tools without LeftClickRemote fall back to normal click.
 			sendMeleeHit()
