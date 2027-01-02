@@ -3178,7 +3178,7 @@ local function pullMobsToAnchor(anchor, targets)
 				part.CanCollide = false
 				if part.Size.X < 30 then
 					part.Size = Vector3.new(30, 30, 30)
-					part.Transparency = 0.85
+					part.Transparency = 1
 				end
 				if t.hum then
 					t.hum.WalkSpeed = 0
