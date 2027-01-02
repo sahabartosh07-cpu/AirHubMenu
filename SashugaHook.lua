@@ -828,6 +828,8 @@ local ALL_TABS = {
 			{
 				{ title = "Settings & Info", controls = {
 					Button("custom.previewStrike", "Preview Strike", "preview_strike"),
+					Button("custom.previewCast", "Preview Cast", "preview_cast"),
+					Note("Morphs 2.1: Z / X / C / V / F. Cosmetic only."),
 					Note("Tap or click to play a visual strike. Preview Strike works without an equipped tool."),
 					Textbox("custom.tungSoundId", "Tung Sound ID", "102954171955897"),
 					Slider("custom.tungVolume", "Morph Volume", 0.1, 5, 2, 1),
@@ -5440,6 +5442,8 @@ do
 				local sphere = Instance.new("SpecialMesh")
 				sphere.MeshType = Enum.MeshType.Sphere
 				sphere.Parent = p
+			elseif kind == "wedge" then
+				p.Shape = Enum.PartType.Wedge
 			elseif kind == "rod" then
 				p.Shape = Enum.PartType.Cylinder
 			end
@@ -5524,24 +5528,129 @@ do
 		return wind-hit,hit-follow,follow-rest
 	end
 
-	local function track(root,hum,live,duration,render)
-		local char=root.Parent
-		local links,tools={},{}
-		local age,side,queued,elapsed=nil,-1,false,0
-		local stopped=false
-		local function trigger()
-			if stopped or not live() or hum.Health<=0 or UserInputService:GetFocusedTextBox() then return end
-			if age then
-				-- A click and Tool.Activated can describe the same gesture.
-				if age>=duration*.40 then queued=true end
+	-- Local spell timeline. It only animates the outfit and its decoration.
+	local castKeys={Z=true,X=true,C=true,V=true,F=true}
+	local castColors={
+		bat={"FFAB39","FFED99"},cast={"FF572D","FFBD35"},claw={"6284FF","56F3FF"},
+		bite={"2684FF","8AFBFF"},dive={"71E990","EFFF9D"},
+	}
+	local function castCurve(t)
+		local ready=smooth(t/.37)
+		local flare=smooth((t-.44)/.16)
+		local fade=smooth((t-.67)/.33)
+		return ready-flare,flare-fade,ready-fade
+	end
+
+	-- Build the effect once per costume, not per frame. No physical or interactive parts.
+	local function magic(root,style,scale,floor)
+		local pool={}
+		local model=skinState.model
+		local colors=castColors[style]
+		local function dot(i,p,size,alpha,hot)
+			local slot=pool[i]
+			if not slot then
+				local orb=Instance.new("Part")
+				orb.Name="CastLight"
+				orb.Shape=Enum.PartType.Ball
+				orb.CastShadow=false
+				orb.CanCollide,orb.CanTouch,orb.CanQuery,orb.Massless=false,false,false,true
+				orb.Material=Enum.Material.Neon
+				orb.Color=Color3.fromHex(colors[hot and 2 or 1])
+				orb.Transparency=1
+				local weld=Instance.new("Weld")
+				weld.Name,weld.Part0,weld.Part1="CastPose",root,orb
+				weld.Parent=orb
+				slot={orb,weld}
+				pool[i]=slot
+			end
+			local orb,weld=slot[1],slot[2]
+			local d=math.max(.052,size*scale)
+			orb.Size=Vector3.new(d,d,d)
+			weld.C0=CFrame.new(p*scale-Vector3.new(0,floor,0))
+			orb.Transparency=1-math.clamp(alpha,0,1)
+			if not orb.Parent then
+				orb.CFrame=root.CFrame*weld.C0
+				orb.Parent=model
+			end
+		end
+		return function(t)
+			if t>=1 then
+				for _,slot in ipairs(pool) do slot[1].Transparency=1 end
 				return
 			end
-			side=-side
+			local v=Vector3.new
+			local w,h,power=castCurve(t)
+			local wave=smooth((t-.46)/.51)
+			local spin=t*math.pi*2
+			local center=v(0,0,0)
+			local clawX,clawY,clawZ
+			if style=="cast" then
+				center=v(0,1.96+.69*power,-.73-1.10*power-1.63*wave)
+				dot(17,center,.56*w+.91*h,power,true)
+				dot(18,center,.85*w+1.33*h,power*.40,false)
+			elseif style=="claw" then
+				clawX=1.69*(1-power)+2.68*w+.52*h
+				clawY=1.61+4.62*w+3.44*h
+				clawZ=-2.69-1.94*w-3.36*h
+				for k=1,2 do
+					local s=k==1 and -1 or 1
+					local c=v(s*clawX,clawY,clawZ)
+					dot(16+k,c,.62*power,power,true)
+					dot(18+k,c,1.03*power,.38*power,false)
+				end
+			end
+			for i=1,16 do
+				local a=i*math.pi/8+spin
+				local x,z=math.cos(a),math.sin(a)
+				local p
+				if style=="bat" then
+					local r=1.0+.54*w+3.1*wave
+					p=v(x*r,.16+.83*w+.37*h*math.sin(3*a)^2,z*r-1.83*wave)
+				elseif style=="cast" then
+					p=center+v(x,z,.13*math.cos(3*a))*(.33+.53*w+.99*wave)
+				elseif style=="claw" then
+					local s=i%2==0 and 1 or -1
+					p=v(s*clawX+x*(.58+wave),clawY+z*(.58+wave),clawZ-.32*x*s)
+				elseif style=="bite" then
+					local rise=(i/8+t*1.6)%1
+					local r=2.93+.49*rise+.79*wave
+					p=v(x*r,.25+rise*(2.4+2.7*power),z*r)
+				else
+					local r=1.31+1.82*wave
+					p=v(x*r,3.54+z*r,-3.47-1.54*wave+.39*math.sin(2*a))
+				end
+				dot(i,p,(i%4==0 and .29 or .17)*(.64+.60*power),power,i%2==0)
+			end
+		end
+	end
+
+	local function track(root,hum,live,duration,render,style,scale,floor)
+		local char=root.Parent
+		local links,tools={},{}
+		local age,side,queued,elapsed=nil,-1,nil,0
+		local stopped,casting=false,false
+		local fx=magic(root,style,scale or 1,floor or 3)
+		local function start(isCast)
+			casting=isCast
+			if not casting then side=-side end
 			age=0
+		end
+		local function trigger(isCast)
+			if stopped or not live() or hum.Health<=0 or UserInputService:GetFocusedTextBox() then return end
+			isCast=isCast==true
+			if age then
+				-- Keep one visual follow-up; a click and Activated can refer to the same swing.
+				if isCast and not casting then queued="cast"
+				elseif not queued and age>=(casting and .52 or duration*.40) then
+					queued=isCast and "cast" or "strike"
+				end
+				return
+			end
+			start(isCast)
 		end
 		local function watch(tool)
 			if tool:IsA("Tool") and not tools[tool] then
-				tools[tool]=tool.Activated:Connect(trigger)
+				tools[tool]=tool.Activated:Connect(function() trigger(false) end)
 			end
 		end
 		local function unwatch(tool)
@@ -5560,12 +5669,15 @@ do
 		links[2]=char.ChildRemoved:Connect(unwatch)
 		for _,tool in ipairs(char:GetChildren()) do watch(tool) end
 		links[3]=UserInputService.InputBegan:Connect(function(input,processed)
-			if not processed and (input.UserInputType==Enum.UserInputType.MouseButton1 or input.KeyCode==Enum.KeyCode.ButtonR2) then
-				trigger()
+			if processed then return end
+			if input.UserInputType==Enum.UserInputType.Keyboard and input.KeyCode and castKeys[input.KeyCode.Name] then
+				trigger(true)
+			elseif input.UserInputType==Enum.UserInputType.MouseButton1 or input.KeyCode==Enum.KeyCode.ButtonR2 then
+				trigger(false)
 			end
 		end)
 		links[4]=UserInputService.TouchTapInWorld:Connect(function(_,processed)
-			if not processed and not next(tools) then trigger() end
+			if not processed and not next(tools) then trigger(false) end
 		end)
 		links[5]=RunService.Heartbeat:Connect(function(dt)
 			if not live() or not hum.Parent then stop(); return end
@@ -5575,17 +5687,24 @@ do
 			elapsed=0
 			local t=nil
 			if age then
-				age=hum.Health>0 and age+delta or duration
-				t=math.min(age/duration,1)
-				if t>=1 then
-					age=nil
-					if queued and hum.Health>0 then side=-side; age=0 end
-					queued=false
-				end
+				local length=casting and 1.06 or duration
+				age=hum.Health>0 and age+delta or length
+				t=math.min(age/length,1)
 			end
-			render(math.min(delta,.1),t,side)
+			render(math.min(delta,.1),t,side,casting)
+			if t and casting then fx(t) end
+			if t and t>=1 then
+				age=nil
+				casting=false
+				if queued and hum.Health>0 then start(queued=="cast") end
+				queued=nil
+			end
 		end)
 		return stop
+	end
+
+	Actions.preview_cast=function()
+		if skinState.preview then skinState.preview(true) else status("Select a morph first") end
 	end
 
 	Actions.preview_strike=function()
@@ -5615,6 +5734,28 @@ do
 		end
 		local rise=style=="cast" and (.07*w+.24*h+.12*f) or 0
 		return CFrame.new(0,rise*scale,-reach*scale)*CFrame.Angles(lean,twist,0),left,right
+	end
+
+	local function castingPose(style,t,scale)
+		local w,h,power=castCurve(t)
+		local left,right,lean,twist,rise,reach
+		if style=="bat" then
+			-- Raise the bat over the shoulder, then drive it down into the amber ring.
+			right=sweep(2.12*w+.14*h,-.33*w+.40*h,.14*w)
+			left=sweep(1.13*w+.35*h,.22*w,-.52*w-.36*h)
+			lean,twist,rise,reach=.08*w-.19*h,-.24*w+.29*h,.23*w,.26*h
+		elseif style=="cast" then
+			-- Megumin gathers a fireball at her palms and pushes it forward.
+			local x,y,z=1.34*w+1.63*h,.52*w+.12*h,-.56*w-.29*h
+			right,left=sweep(x,y,z),sweep(x,-y,-z)
+			lean,twist,rise,reach=-.024*w-.084*h,0,.62*w+.46*h,.17*h
+		else
+			-- Arc raises both claws from opposite sides, then closes the field.
+			local x,y,z=1.44*w+1.32*h,-.22*w+.18*h,.08*w-.11*h
+			right,left=sweep(x,y,z),sweep(x,-y,-z)
+			lean,twist,rise,reach=.045*w-.063*h,0,.51*w+.37*h,.14*h
+		end
+		return CFrame.new(0,rise*scale,-reach*scale)*CFrame.Angles(lean,twist,0),left,right,power
 	end
 
 	-- The original wood mesh has no skin weights. Isolate the two arms and the
@@ -5648,18 +5789,26 @@ do
 		end
 		local bite=style=="bite"
 		local pivot=CFrame.new(0,bite and -.36 or -.49,bite and -1.32 or -1.43)
-		skinState.release=track(root,hum,live,bite and .48 or .61,function(_,t,s)
+		skinState.release=track(root,hum,live,bite and .48 or .61,function(_,t,s,casting)
 			if not t then return end
 			local w,h,f=sample(t)
 			local body
-			if bite then
+			if casting then
+				w,h,f=castCurve(t)
+				if bite then
+					body=CFrame.new(0,.82*w+.23*h,-.27*h)*CFrame.Angles(.28*w-.23*h,math.pi*2*smooth(t),.27*w-.15*h)
+				else
+					body=CFrame.new(0,1.04*w+.31*h,-.49*h)*CFrame.Angles(.18*w-.11*h,.11*w,math.pi*2*smooth(t))
+				end
+				f=0
+			elseif bite then
 				body=CFrame.new(0,.14*w+.03*h,.27*w-.83*h-.44*f)*CFrame.Angles(.14*w-.11*h-.07*f,s*(.18*w-.09*h-.14*f),0)
 			else
 				body=CFrame.new(0,.43*w-.19*h+.07*f,.19*w-1.05*h-.60*f)*CFrame.Angles(.19*w-.19*h+.015*f,0,s*(.28*w-.24*h-.13*f))
 			end
 			local jaw=pivot*CFrame.Angles((bite and -.55 or -.36)*w-.08*f,0,0)*pivot:Inverse()
 			local tail=CFrame.Angles(0,s*(-.22*w+.17*h+.10*f),0)
-			local spin=4*math.pi*smooth(t)
+			local spin=(casting and 10 or 4)*math.pi*smooth(t)
 			for _,piece in ipairs(pieces) do
 				local weld,base,joint,sign=piece[1],piece[2],piece[3],piece[4]
 				local cf=base
@@ -5669,7 +5818,7 @@ do
 				elseif joint=="prop" then cf=base*CFrame.Angles(0,0,sign*spin) end
 				weld.C0=t==1 and base or body*cf
 			end
-		end)
+		end,style)
 		status(bite and "Tralalero • Bite" or "Bombardiro • Dive")
 	end
 
@@ -5759,7 +5908,7 @@ do
 		local legs,arms=def.leg,def.arm
 		local frames={[0]=identity}
 		local origin=Vector3.new(0,floor,0)
-		local function step(dt,t,side)
+		local function step(dt,t,side,casting)
 			local vel=root.AssemblyLinearVelocity
 			local speed=math.sqrt(vel.X*vel.X+vel.Z*vel.Z)
 			local grounded=hum.FloorMaterial~=Enum.Material.Air and not hum.Sit and hum.Health>0
@@ -5774,9 +5923,13 @@ do
 			local body,left,right=identity,identity,identity
 			local blend=0
 			if t then
-				local w,h,f=sample(t)
-				body,left,right=pose(def.style,w,h,f,side,scale)
-				blend=w+h+f
+				if casting then
+					body,left,right,blend=castingPose(def.style,t,scale)
+				else
+					local w,h,f=sample(t)
+					body,left,right=pose(def.style,w,h,f,side,scale)
+					blend=w+h+f
+				end
 				-- Rotate the costume about ankle height, never the character root.
 				body=CFrame.new(-origin)*body*CFrame.new(origin)
 			end
@@ -5818,7 +5971,7 @@ do
 				end
 			end
 		end
-		owned.stop=track(root,hum,live,def.duration,step)
+		owned.stop=track(root,hum,live,def.duration,step,def.style,scale,floor)
 	end
 
 	local function witch(oval,rod,part)
@@ -5870,40 +6023,91 @@ do
 		oval("Tassel",-1.203,5.037,0,.197,.409,.166,trim,nil,-.49)
 	end
 
-	local function warden(oval,rod)
+	-- Part-only silhouette fitted to the uploaded Warden, in the same bone space as the mesh.
+	local function warden(oval,rod,part)
 		local v=Vector3.new
-		local dark,armor,metal,glow,red="1B1729","674257","A36D80","66DDFD","661C39"
-		oval("Cape",0,3.79,.79,3.46,4.46,1.3,"292052")
-		oval("Mantle",0,4.17,.23,3.03,3.41,1.81,dark)
-		oval("Breastplate",0,4.79,-.56,2.44,2.24,1.51,armor)
-		oval("Collar",0,5.29,-1.04,1.79,1.879,1.57,metal)
-		oval("Void",0,5.41,-1.27,1.33,1.61,1.34,"120D1A")
+		local ink,bark,steel,rose,edge,ice,skin="171326","37243E","73445B","AD7083","E5A7AB","52CAFF","8A2548"
+		local function shell(name,x,y,z,w,h,d,c,j,rx,ry,rz,lit)
+			local cf=CFrame.new(x,y,z)*CFrame.Angles(rx or 0,ry or 0,rz or 0)
+			part(name,cf,v(w,h,d),c,"round",j,lit and Enum.Material.Neon or nil)
+		end
+		-- Tapered ridges and claw tips. Each pair of lobes shares the same joint.
+		local function spike(name,a,b,width,color,j)
+			local delta=b-a
+			local f=CFrame.lookAt((a+b)*.5,b,math.abs(delta.Unit.Y)>.95 and v(1,0,0) or v(0,1,0))
+			part(name,f*CFrame.new(0,0,delta.Magnitude*.13),v(width,width,delta.Magnitude*.88),color,"round",j)
+			part(name,f*CFrame.new(0,0,-delta.Magnitude*.27),v(width*.51,width*.51,delta.Magnitude*.58),color,"round",j)
+		end
+		shell("Mantle",0,4.75,-.53,2.38,1.94,1.94,ink,nil,-.45)
+		shell("Chest",0,4.45,-.91,1.92,1.94,1.18,bark,nil,-.61)
+		shell("Waist",0,3.8,-.25,1.46,1.87,1.03,ink,nil,-.66)
+		shell("Gorget",0,5.33,-1.49,1.24,1.65,1.28,"513B60",nil,-.33)
+		shell("Hood",0,5.61,-1.50,1.10,1.44,1.36,steel,nil,-.39)
+		shell("Void",0,5.58,-1.72,.987,1.26,1.14,"100F1C",nil,-.29)
+		shell("HoodTip",0,6.21,-1.44,.32,.28,.53,edge,nil,-.41)
+		shell("CapeLining",0,3.32,1.14,2.91,4.15,.42,"470F2A",nil,-.71)
+		shell("Cloak",0,3.6,1.24,3.06,4.76,.39,"29275B",nil,-.72)
 		for _,s in ipairs({-1,1}) do
 			local leg=s==-1 and 1 or 2
 			local arm=leg+2
-			oval("Eyes",s*.15,5.67,-1.906,.32,.085,.1,"FF375F",nil,s*.14)
-			oval("Pauldron",s*1.169,5.26,-.496,1.616,1.38,1.92,armor)
-			oval("Plate",s*1.268,5.49,-.674,1.349,1.23,1.63,metal)
-			rod("Horn",v(s*1.386,5.796,-.753),v(s*1.138,6.311,-.798),.3,metal)
-			rod("HornTip",v(s*1.146,6.292,-.8),v(s*.655,6.558,-.755),.152,metal)
-			local elbow=v(s*1.47,3.42,-.823)
-			rod("Arm",v(s*.688,5.1,-.825),elbow,.538,red,arm)
-			rod("Forearm",elbow,v(s*1.813,1.901,-1.26),.521,dark,arm)
-			oval("Gauntlet",s*1.723,2.764,-1.264,1.074,1.746,1.129,armor,arm,s*.173)
-			oval("Crystal",s*1.742,3.116,-1.732,.424,.658,.337,glow,arm)
-			for i=-1,1 do
-				local x=s*(1.765+i*.242)
-				rod("Claw",v(x,2.23,-1.259),v(x,1.131,-1.55),.214,dark,arm)
-				rod("Point",v(x,1.205,-1.531),v(x-s*.091,.803,-1.816),.134,red,arm)
+			local function q(x,y,z) return v(s*x,y,z) end
+			shell("Eye",s*.118,5.99,-2.136,.222,.056,.097,"FF385C",nil,0,s*.14,s*.14,true)
+			shell("Rim",s*.438,5.48,-1.928,.103,1.15,.23,"CD9EAA",nil,-.30,s*.34,-s*.06)
+			shell("Belt",s*.31,3.63,-.69,.88,.18,.38,steel,nil,0,0,s*.44)
+			-- Split indigo cape with a scarlet lining and upturned hem.
+			shell("Fold",s*1.04,3.78,1.06,.87,3.82,.54,"252048",nil,-.74,s*.13,s*.08)
+			shell("Banner",s*.72,2.10,2.77,1.51,3.53,.28,"464694",nil,-1.02,s*.067,s*.17)
+			shell("Lining",s*.71,2.02,2.71,1.42,3.46,.22,"640E2B",nil,-1.02,s*.067,s*.17)
+			shell("Hem",s*1.03,1.41,3.98,1.00,1.24,.23,"4E57AE",nil,1.29,0,-s*.13)
+			shell("Silk",s*1.23,1.96,2.95,.58,3.74,.22,"5052A7",nil,-1.03,0,s*.14)
+			shell("Border",s*1.471,1.963,2.952,.064,3.57,.087,"9790C2",nil,-1.03,0,s*.14)
+			shell("CapeRune",s*.52,3.81,1.39,.45,.59,.145,"545692",nil,-.68,0,s*.36)
+			-- Swept horns, layered pauldron and a row of smaller hooked spines.
+			shell("Pauldron",s*1.207,5.34,-1,1.30,1.37,1.57,bark,nil,0,0,s*.25)
+			shell("Plate",s*1.246,5.54,-1,1.29,.95,1.65,steel,nil,0,0,s*.24)
+			shell("Ridge",s*1.24,5.71,-1.09,1.15,.78,1.41,rose,nil,0,0,s*.42)
+			shell("Stud",s*1.78,5.31,-.99,.23,.49,.59,ink)
+			shell("Cap",s*1.86,5.31,-.99,.14,.24,.31,rose)
+			shell("HornRoot",s*1.05,6.01,-1.03,.47,.86,.54,rose,nil,0,0,s*.57)
+			spike("Horn",q(.94,6.29,-1.03),q(.48,6.57,-1.07),.27,edge)
+			spike("Crest",q(1.34,5.71,-1.46),q(.65,6.16,-1.56),.28,"CF8795")
+			spike("Brow",q(1.33,5.50,-1.62),q(.64,5.72,-1.68),.22,rose)
+			for k=0,2 do
+				spike("Fang",q(.92+k*.167,5.44,-1.68+k*.02),q(.78+k*.20,5.04+k*.08,-1.86),.128,edge)
 			end
-			local knee=v(s*.825,1.97,-.777)
-			rod("Thigh",v(s*.289,3.536,0),knee,.776,red,leg)
-			rod("Shin",knee,v(s*.707,.323,-.387),.538,dark,leg)
-			oval("Knee",s*.825,2.017,-.805,.804,.763,.943,armor,leg)
-			oval("Boot",s*.736,.339,-.742,.955,.678,1.6,dark,leg)
+			shell("UpperArm",s*1.1,4.35,-1.11,.58,2.04,.61,skin,arm,.22,0,s*.43)
+			shell("Socket",s*.76,4.89,-1.01,.74,.72,.72,steel,arm)
+			shell("Elbow",s*1.49,3.58,-1.37,.54,.67,.67,"5E1C35",arm)
+			shell("Armour",s*1.731,2.72,-1.99,.804,2.02,1.04,bark,arm,.61,0,s*.12)
+			shell("Bracer",s*1.73,2.91,-2.02,.847,1.55,1.032,steel,arm,.60,0,s*.14)
+			shell("Inlay",s*1.79,3.12,-2.228,.62,1.02,.49,rose,arm,.57,0,s*.24)
+			shell("Crystal",s*1.79,3.17,-2.36,.346,.616,.317,ice,arm,.58,0,s*.32,true)
+			shell("CrystalSide",s*1.408,2.98,-2.195,.336,.493,.409,"37BDEB",arm,.60,0,-s*.21,true)
+			for k=-1,1,2 do
+				shell("Shard",s*(1.837+k*.165),2.49,-2.532,.142,.272,.146,"42B8FA",arm,.47,0,k*.148,true)
+				spike("Spur",q(1.73+k*.236,3.24,-1.94),q(1.77+k*.315,3.76,-1.72),.185,rose,arm)
+			end
+			shell("Palm",s*1.806,1.797,-2.302,.59,.56,.63,bark,arm)
+			for k=-1,1 do
+				local z=-2.39+k*.255
+				local h=.735+math.abs(k)*.107
+				shell("Finger",s*(1.94-.052*k),1.396,z,.19,.822,.224,"562038",arm,.06,0,s*.38)
+				spike("Claw",q(2.044-.05*k,1.25,z),q(1.91-.05*k,h,z-.04),.146,ink,arm)
+			end
+			shell("Thumb",s*1.515,1.677,-2.33,.525,.253,.313,"62203C",arm,0,0,s*.42)
+			spike("ThumbTip",q(1.318,1.623,-2.34),q(1.29,1.164,-2.527),.136,ink,arm)
+			shell("Thigh",s*.612,2.896,-.424,.619,1.983,.66,"681B34",leg,.58,0,s*.346)
+			shell("Knee",s*.815,2.019,-.996,.64,.76,.58,ink,leg,.33)
+			shell("Greave",s*.747,1.481,-.46,.38,1.675,.441,"2D1C30",leg,-.75,0,-s*.09)
+			shell("Cuff",s*.651,1.057,.039,.612,.914,.72,"621633",leg,-.461)
+			for j=0,1 do
+				spike("Hook",q(.797,.86+j*.256,.05),q(1.083,1.063+j*.26,.253),.153,"952444",leg)
+			end
+			shell("Ankle",s*.693,.605,-.092,.418,.964,.481,ink,leg,.456)
+			shell("Boot",s*.813,.254,-.71,.802,.517,1.631,ink,leg,.123,-s*.22)
+			part("Toe",CFrame.new(s*.998,.236,-1.073)*CFrame.Angles(0,-s*.26,0),v(.76,.459,1.21),ink,"wedge",leg)
 		end
 	end
-
 
 	local function applyModel(def, holder, root)
 		local char = root.Parent
@@ -5941,6 +6145,7 @@ do
 			if not live() then releaseMesh(); return end
 			if not ok then
 				releaseMesh()
+				table.clear(anim)
 				status(def.name.." • Basic (3D unavailable)")
 				warn(PROJECT.tag .. "Cosmetic mesh unavailable; using parts: "..tostring(reason))
 				return
