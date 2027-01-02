@@ -1205,7 +1205,7 @@ do
 			drag(inp.Position.X)
 		end)
 	end
-	local function popup(anchor,name,w,h)
+	local function popup(anchor,name,w,h,keyStyle)
 		stopDrag()
 		beginPopup(name)
 		local vp, origin = overlay.AbsoluteSize, overlay.AbsolutePosition
@@ -1216,9 +1216,9 @@ do
 		if y+h*s > vp.Y-6 then y=a.Y-origin.Y-h*s-5 end
 		x = math.clamp(x,6,math.max(6,vp.X-w*s-6))
 		y = math.clamp(y,6,math.max(6,vp.Y-h*s-6))
-		popupFrame=box(overlay,"Popup",x,y,w,h,C.Panel,10,6)
+		popupFrame=box(overlay,"Popup",x,y,w,h,keyStyle and rgb("12121A") or C.Panel,keyStyle and 13 or 10,6)
 		popupFrame.Active = true
-		edge(popupFrame,rgb("30313D"))
+		edge(popupFrame,keyStyle and rgb("1A1A22") or rgb("30313D"))
 		local popScale=create("UIScale",{Scale=s*.965, Parent=popupFrame})
 		ease(popScale,.14,{Scale=s})
 		return popupFrame
@@ -1341,6 +1341,128 @@ do
 	local function viewName(s)
 		return titles[s.id] or s.label
 	end
+	-- Two-row Key / Mode editor. Settings are per control, not global input actions.
+	local function addKeyOptions(row, id, x, resetValue)
+		local keyId, modeId = id..".uiKey", id..".uiMode"
+		local base, hoverBg, chip = rgb("12121A"), rgb("1D1D25"), rgb("26262E")
+		local muted, bright, accent = rgb("ADADB3"), rgb("D6D6DB"), rgb("4F7DFF")
+		Defaults[keyId], Defaults[modeId] = "", "Toggle"
+		Setters[keyId] = function(v)
+			State[keyId] = type(v)=="string" and #v<=24 and v:match("^%w+$") and v or ""
+		end
+		Setters[modeId] = function(v) State[modeId] = v=="Hold" and "Hold" or "Toggle" end
+		State[keyId],State[modeId] = "", "Toggle"
+		local function save(which, value)
+			Setters[which](value)
+			scheduleSave()
+			if mode=="Changed" then filter() end
+		end
+
+		local button=hit(row,"Options",x-12,3,24,33)
+		for i=-1,1 do box(button,"Dot",11+i*4,15,3,3,C.Text,2) end
+		local function keyboard(parent, px, py, compact)
+			local h=compact and 7 or 9
+			local face=box(parent,"Keyboard",px,py,13,h,bright,2,2)
+			for j=0,(compact and 0 or 1) do
+				for i=0,3 do box(face,"Key",1+i*3,1+j*2,2,1,chip,0) end
+			end
+			box(face,"Space",3,h-3,7,1,chip,0)
+			if compact then
+				for i=0,3 do box(parent,"Caret",px+3+i,py+h+1+i,7-2*i,1,bright,0,2) end
+			end
+		end
+		local function show()
+			local pan=popup(button,id..".more",210,70,true)
+			local top=box(pan,"KeyRow",6,7,198,28,base,7)
+			local bottom=box(pan,"ModeRow",6,36,198,28,hoverBg,7)
+			-- Key-press glyph: three rays and a segmented baseline.
+			line(top,15,11,17,14,2,muted)
+			line(top,20,10,20,14,2,muted)
+			line(top,25,11,23,14,2,muted)
+			box(top,"Dash",13,16,3,2,muted,1)
+			box(top,"Space",17,16,7,2,muted,1)
+			box(top,"Dash",25,16,3,2,muted,1)
+			text(top,"Key",40,0,47,28,12,muted,medium)
+			local cap=box(top,"KeyCap",168,3,20,22,hoverBg,5)
+			local value=text(cap,"-",0,0,20,22,12,muted,medium,center)
+			local function caption(s,active)
+				local w=math.clamp(9+#s*7,20,116)
+				cap.Position,cap.Size=off(188-w,3),off(w,22)
+				value.Size,value.Text=off(w,22),s
+				value.TextColor3=active and accent or muted
+			end
+			local function refreshKey()
+				caption(State[keyId]=="" and "-" or State[keyId],false)
+			end
+			refreshKey()
+
+			keyboard(bottom,13,10,false)
+			text(bottom,"Mode",40,0,48,28,12,bright,medium)
+			local pill=box(bottom,"ModeChip",92,3,67,22,chip,6)
+			local track=box(pill,"Switch",6,7,13,8,accent,4)
+			local knob=box(track,"Knob",6,1,6,6,chip,3)
+			local label=text(pill,"Toggle",23,0,43,22,12,accent,medium,center)
+			keyboard(bottom,168,8,true)
+			local function refreshMode()
+				local hold=State[modeId]=="Hold"
+				label.Text=State[modeId]
+				knob.Position=off(hold and 1 or 6,1)
+			end
+			refreshMode()
+
+			-- Listen for one keyboard choice only while the Key row is armed.
+			local listener
+			local function disarm()
+				if listener then listener:Disconnect(); listener=nil end
+			end
+			popupCleanup=disarm
+			local function chooseKey(input)
+				if popupFrame~=pan then return end
+				if listener then disarm(); refreshKey(); return end
+				if input and input.UserInputType==touch then
+					local keys={"-"}
+					for n=65,90 do table.insert(keys,string.char(n)) end
+					for i=1,12 do table.insert(keys,"F"..i) end
+					choices(button,id..".keys",keys,State[keyId]=="" and "-" or State[keyId],function(k)
+						save(keyId,k=="-" and "" or k)
+						show()
+					end,130)
+					return
+				end
+				caption("...",true)
+				listener=UserInputService.InputBegan:Connect(function(inp,processed)
+					if not listener or popupFrame~=pan or destroyed or not visible then return end
+					if processed or inp.UserInputType~=Enum.UserInputType.Keyboard or UserInputService:GetFocusedTextBox() then return end
+					local k=inp.KeyCode
+					if not k or k==Enum.KeyCode.Unknown or k==Enum.KeyCode.Escape or k==Enum.KeyCode.PageUp then return end
+					disarm()
+					save(keyId,(k==Enum.KeyCode.Backspace or k==Enum.KeyCode.Delete) and "" or k.Name)
+					refreshKey()
+				end)
+			end
+			hit(top,"ChooseKey",0,0,198,28,chooseKey)
+			hit(bottom,"CycleMode",0,0,161,28,function()
+				disarm();refreshKey()
+				save(modeId,State[modeId]=="Toggle" and "Hold" or "Toggle")
+				refreshMode()
+			end)
+			hit(bottom,"ChooseMode",161,0,37,28,function()
+				choices(button,id..".modes",{"Toggle","Hold"},State[modeId],function(name)
+					save(modeId,name)
+					show()
+				end,132)
+			end)
+		end
+		button.Activated:Connect(show)
+		button.MouseButton2Click:Connect(function()
+			choices(button,id..".reset",{"Reset to default"},nil,function()
+				Setters[keyId](Defaults[keyId])
+				Setters[modeId](Defaults[modeId])
+				resetValue()
+			end,155)
+		end)
+	end
+
 	local function paintRow(page,card,s,w)
 		local kind,id,name=s.type,s.id,viewName(s)
 		local h=(kind=="status" or kind=="timer") and 76 or 39
@@ -1382,12 +1504,6 @@ do
 			return data
 		end
 		local label=text(row,name,15,0,w-80,h,13,C.Text)
-		local function dots(x)
-			local d=hit(row,"Options",x-12,3,24,33,function()
-				choices(row,id..".more",{"Reset to default"},nil,function() apply(Defaults[id]) end,155)
-			end)
-			for i=-1,1 do box(d,"Dot",11+i*4,15,3,3,C.Text,2) end
-		end
 		if kind=="toggle" then
 			local pill=box(row,"Switch",w-47,10,32,20,C.Black,10)
 			local knob=box(pill,"Knob",2,2,16,16,C.Knob,8)
@@ -1406,16 +1522,11 @@ do
 				slide(knob,{Position=off(on and 14 or 2,2),BackgroundColor3=on and C.White or C.Knob})
 				seen=true
 			end
-			local detailBtn=({["farm.ultima"]=true,["farm.autoQuest"]=true,["farm.autoFruit"]=true,
-				["farm.killAura"]=true,["farm.auraPull"]=true,["farm.auraAutoAttack"]=true,["aimbot.enabled"]=true})[id]
 			local function flip() apply(not State[id]) end
-			if detailBtn then
-				dots(w-65); label.Size=off(w-96,h)
-				hit(row,"LabelHit",3,1,w-81,h-2,flip)
-				hit(row,"SwitchHit",w-52,1,50,h-2,flip)
-			else
-				hit(row,"SwitchHit",3,1,w-6,h-2,flip)
-			end
+			addKeyOptions(row,id,w-65,function() apply(Defaults[id]) end)
+			label.Size=off(w-96,h)
+			hit(row,"LabelHit",3,1,w-81,h-2,flip)
+			hit(row,"SwitchHit",w-52,1,50,h-2,flip)
 		elseif kind=="slider" then
 			local factor=10^s.decimals
 			local pad=(s.decimals>0 or s.max>=1000) and 41 or 34
@@ -1623,7 +1734,13 @@ do
 				local id=r.spec.id
 				local match=needle=="" or string.find(r.index,needle,1,true)~=nil
 				if mode=="Enabled" then match=match and State[id]==true
-				elseif mode=="Changed" then match=match and Setters[id]~=nil and State[id]~=Defaults[id] end
+				elseif mode=="Changed" then
+					local changed=Setters[id]~=nil and State[id]~=Defaults[id]
+					if r.spec.type=="toggle" then
+						changed=changed or State[id..".uiKey"]~="" or State[id..".uiMode"]~="Toggle"
+					end
+					match=match and changed
+				end
 				r.obj.Visible=match
 				if match then
 					r.obj.Position=off(-1,total-1)
@@ -1784,6 +1901,10 @@ do
 					for _,r in ipairs(card.rows) do
 						local id=r.spec.id
 						if Setters[id] then Setters[id](Defaults[id]) end
+						if r.spec.type=="toggle" then
+							Setters[id..".uiKey"]("")
+							Setters[id..".uiMode"]("Toggle")
+						end
 					end
 				end
 				scheduleSave()
@@ -1881,7 +2002,10 @@ do
 			if mode~="Global" then filter() end
 		end
 	end)
-	connect(UserInputService.WindowFocusReleased,stopDrag)
+	connect(UserInputService.WindowFocusReleased,function()
+		stopDrag()
+		if popupCleanup then closePopup() end
+	end)
 	connect(UserInputService.InputBegan,function(inp)
 		if inp.KeyCode~=Enum.KeyCode.Escape or not visible then return end
 		if popupFrame then closePopup()
