@@ -668,6 +668,8 @@ table.insert(TELEPORT_COLUMNS[2], { title = "Flight Controls", controls = {
 	Note("Flight speed is automatic."),
 } })
 
+local STAT_OPTIONS = { "Melee", "Defense", "Sword", "Gun", "Blox Fruit" }
+
 local ALL_TABS = {
 	{
 		id = "farm",
@@ -690,7 +692,7 @@ local ALL_TABS = {
 					Slider("farm.ultimaAttackDelay", "Attack Delay (ms)", 30, 1000, 80, 0),
 					Textbox("farm.blissId", "Bliss Sound ID", "135106210449794"),
 					Slider("farm.blissVolume", "Bliss Volume", 0.1, 5, 2, 1),
-					Note("ULTIMA: flies above mobs, pulls them into a ring, fast-attacks over a huge area, auto-quests and loops to the next mobs and quests. Plays the bliss sound for 3 seconds when enabled."),
+					Note("ULTIMA: flies above mobs, stacks them into one point, fast-attacks over a huge area, auto-quests and loops to the next mobs and quests. Plays the bliss sound for 3 seconds when enabled."),
 				} },
 				{ title = "Kill Aura", controls = {
 					Toggle("farm.auraAutoAttack", "Auto Attack", true),
@@ -699,6 +701,13 @@ local ALL_TABS = {
 					Slider("farm.auraRadius", "Radius", 50, 5000, 600, 0),
 					Slider("farm.auraDelay", "Attack Delay (ms)", 30, 1000, 100, 0),
 					Note("Auto Attack OFF: aura only pulls enemies, you hit manually."),
+				} },
+				{ title = "Auto Saber & Stat", controls = {
+					Toggle("farm.autoSaber", "Auto Saber", false),
+					Toggle("farm.autoStat", "Auto Stat", false),
+					Dropdown("farm.statSelect", "Stat", STAT_OPTIONS, "Melee"),
+					Note("Auto Saber: completes the Saber puzzle and defeats Saber Expert automatically (Sea 1, Lv 200+)."),
+					Note("Auto Stat: spends stat points on the selected stat."),
 				} },
 			},
 			{
@@ -1304,9 +1313,10 @@ do
 		local l={
 			group("Farm Controls",{"ultima","autoTp","autoQuest","autoChest","autoFruit","killAura"}),
 			group("Ultima Settings",{"ultimaHeight","ultimaRadius","ultimaAttackDelay","blissId","blissVolume","noclip"}),
+			group("Auto Saber & Stat",{"autoSaber","autoStat","statSelect"}),
 			group("Live Status",{"status","questInfo","fruitInfo"}),
 		}
-		table.insert(l[3].controls,{type="timer",label="Fruit timer"})
+		table.insert(l[4].controls,{type="timer",label="Fruit timer"})
 		local r={
 			group("Quest & Timings",{"questMode","manualQuest","tpDelay","fruitDelay","chestDelay"},"Notifications"),
 			group("Kill Aura",{"auraAutoAttack","auraPull","auraPlayers","auraRadius","auraDelay"},"Live Status"),
@@ -1326,6 +1336,7 @@ do
 	local titles={
 		["farm.ultima"]="Auto Farm Ultima", ["farm.autoTp"]="Auto TP (Quest Mobs)",
 		["farm.ultimaRadius"]="Pull / Attack Radius", ["farm.tpDelay"]="Attack Interval (ms)",
+		["farm.statSelect"]="Stat to Level",
 	}
 	local function viewName(s)
 		return titles[s.id] or s.label
@@ -2077,6 +2088,28 @@ local farmState = {
 	statusChests = 0,
 	statusAura = 0,
 	statusPhase = "idle",
+	-- Auto Stat
+	statNext = 0,
+	statPending = false,
+	statPendingPoints = 0,
+	statVariant = 1,
+	statLastStat = nil,
+	statUseOne = false,
+	-- Auto Saber
+	autoSaberWasOn = false,
+	saberProgress = nil,
+	saberProgressAt = 0,
+	saberStage = nil,
+	saberSub = nil,
+	saberActAt = 0,
+	saberStuck = 0,
+	saberPullAt = 0,
+	saberAttackAt = 0,
+	saberBossPos = nil,
+	saberPlateIndex = 1,
+	saberPlateAt = 0,
+	saberFallbackGoal = nil,
+	saberLastSaberCheck = 0,
 }
 
 local combatFramework = nil
@@ -2354,6 +2387,7 @@ local function updateNoclip()
 		or State["farm.autoQuest"] == true
 		or State["farm.autoChest"] == true
 		or State["farm.autoFruit"] == true
+		or State["farm.autoSaber"] == true
 		or State["farm.killAura"] == true
 	local want = State["farm.noclip"] == true and (anyActive or farmState.flyTween ~= nil)
 	if want then
@@ -3161,13 +3195,22 @@ local function pullMobsToAnchor(anchor, targets)
 		end
 		if not t.isPlayer then
 			count = count + 1
-			local angle = count * 2.399963
-			local ring = 1.5 + (count % 3) * 0.8
-			local pos = anchor + Vector3.new(math.cos(angle) * ring, 0, math.sin(angle) * ring)
 			pcall(function()
+				local model = t.model
 				local part = t.part
-				part.CFrame = CFrame.new(pos, anchor)
+				-- Stack every pulled mob on the exact same point (inside each other)
+				-- and turn off collisions on every body part so overlapping bodies
+				-- can never launch the player upward.
+				if model and model.Parent then
+					for _, d in ipairs(model:GetDescendants()) do
+						if d:IsA("BasePart") then
+							d.CanCollide = false
+						end
+					end
+				end
+				part.CFrame = CFrame.new(anchor)
 				part.AssemblyLinearVelocity = Vector3.zero
+				part.AssemblyAngularVelocity = Vector3.zero
 				part.CanCollide = false
 				if part.Size.X < 30 then
 					part.Size = Vector3.new(30, 30, 30)
@@ -3374,6 +3417,621 @@ local function performFastAttack(char, targets, radius)
 			end)
 		end
 	end
+end
+
+--// Auto Stat
+
+local function getStatPoints()
+	local ok, points = pcall(function()
+		local data = LocalPlayer:FindFirstChild("Data")
+		local pts = data and data:FindFirstChild("Points")
+		return pts and tonumber(pts.Value) or 0
+	end)
+	return (ok and points) or 0
+end
+
+local function updateAutoStat(now)
+	if State["farm.autoStat"] ~= true then
+		farmState.statPending = false
+		farmState.statNext = 0
+		return
+	end
+	if now < farmState.statNext then
+		return
+	end
+	farmState.statNext = now + 0.3
+	local points = getStatPoints()
+	if farmState.statPending then
+		if points > 0 and points == farmState.statPendingPoints then
+			-- Previous add did not spend points: switch stat alias / 1 point fallback.
+			if farmState.statPendingPoints > 1 then
+				farmState.statUseOne = true
+			end
+			farmState.statVariant = farmState.statVariant + 1
+		else
+			farmState.statUseOne = false
+		end
+		farmState.statPending = false
+	end
+	if points <= 0 then
+		return
+	end
+	local commF = getCommF()
+	if not commF then
+		return
+	end
+	local stat = tostring(State["farm.statSelect"] or "Melee")
+	if farmState.statLastStat ~= stat then
+		farmState.statLastStat = stat
+		farmState.statVariant = 1
+		farmState.statUseOne = false
+	end
+	local variants = { stat }
+	if stat == "Blox Fruit" then
+		variants = { "Blox Fruit", "Demon Fruit" }
+	elseif stat == "Demon Fruit" then
+		variants = { "Demon Fruit", "Blox Fruit" }
+	end
+	local idx = ((farmState.statVariant - 1) % #variants) + 1
+	local sendStat = variants[idx]
+	local amount = farmState.statUseOne and 1 or math.min(points, 100)
+	farmState.statPending = true
+	farmState.statPendingPoints = points
+	pcall(function()
+		commF:InvokeServer("AddPoint", sendStat, amount)
+	end)
+	farmState.statNext = now + 0.3
+end
+
+--// Auto Saber
+
+local SABER_POS = {
+	torch = Vector3.new(-1610.00757, 11.5049858, 164.001587),
+	burn = Vector3.new(1114.61475, 5.04679728, 4350.22803),
+	cup = Vector3.new(1110, 4, 4362),
+	ice = Vector3.new(1397.0614, 37.3480072, -1321.03955),
+	sick = Vector3.new(1457.87976, 88.2521744, -1390.39575),
+	rich = Vector3.new(-909.106689, 13.7520342, 4077.34888),
+	mob = Vector3.new(-2852.90234, 9, 5367.72412),
+	relic = Vector3.new(-1404.91504, 29.9773273, 3.80598116),
+	shanks = Vector3.new(-1461, 32, -51),
+}
+
+local function findTool(name)
+	local char = LocalPlayer.Character
+	local tool = char and char:FindFirstChild(name)
+	if tool then
+		return tool
+	end
+	local backpack = LocalPlayer:FindFirstChild("Backpack")
+	return backpack and backpack:FindFirstChild(name) or nil
+end
+
+local function hasTool(name)
+	return findTool(name) ~= nil
+end
+
+local function equipToolByName(name)
+	local char, _, hum = getCharacter()
+	local tool = findTool(name)
+	if not char or not tool then
+		return nil
+	end
+	if tool.Parent ~= char then
+		pcall(function()
+			if hum then
+				hum:EquipTool(tool)
+			end
+		end)
+		if tool.Parent ~= char then
+			pcall(function()
+				tool.Parent = char
+			end)
+		end
+	end
+	return tool
+end
+
+local function invokeSaber(action, ...)
+	local commF = getCommF()
+	if not commF then
+		return false
+	end
+	local ok, res = pcall(function()
+		return commF:InvokeServer("ProQuestProgress", action, ...)
+	end)
+	return ok, res
+end
+
+local function getSaberProgress()
+	local commF = getCommF()
+	if not commF then
+		return nil
+	end
+	local ok, data = pcall(function()
+		return commF:InvokeServer("ProQuestProgress")
+	end)
+	if ok and type(data) == "table" then
+		return data
+	end
+	return nil
+end
+
+local function getMissingPlate(prog)
+	local plates = prog and prog.Plates
+	if type(plates) ~= "table" then
+		return nil
+	end
+	local list = {}
+	for key, done in pairs(plates) do
+		if done ~= true then
+			list[#list + 1] = key
+		end
+	end
+	table.sort(list, function(a, b)
+		return tostring(a) < tostring(b)
+	end)
+	return list[1]
+end
+
+local function getSaberPlateButtons()
+	local list = {}
+	local map = workspace:FindFirstChild("Map")
+	local jungle = map and map:FindFirstChild("Jungle")
+	local folder = jungle and jungle:FindFirstChild("QuestPlates")
+	if not folder then
+		return list
+	end
+	for _, child in ipairs(folder:GetChildren()) do
+		local btn = child:FindFirstChild("Button")
+		if btn and btn:IsA("BasePart") then
+			list[#list + 1] = btn
+		end
+	end
+	return list
+end
+
+local function findEnemyByPrefix(prefix)
+	local enemies = workspace:FindFirstChild("Enemies")
+	if not enemies then
+		return nil
+	end
+	local function norm(s)
+		return string.lower(tostring(s)):gsub("[%s_%-]", "")
+	end
+	local want = norm(prefix)
+	for _, model in ipairs(enemies:GetChildren()) do
+		if model:IsA("Model") then
+			local name = norm(model.Name)
+			if string.sub(name, 1, #want) == want then
+				local hum = model:FindFirstChildOfClass("Humanoid")
+				local part = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+				if hum and hum.Health > 0 and part and part:IsA("BasePart") then
+					return model
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function makeSaberTarget(model)
+	local hum = model and model:FindFirstChildOfClass("Humanoid")
+	local part = model and (model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart)
+	if not model or not hum or hum.Health <= 0 or not part or not part:IsA("BasePart") then
+		return nil
+	end
+	return {
+		model = model,
+		hum = hum,
+		part = part,
+		head = model:FindFirstChild("Head") or part,
+		isPlayer = false,
+	}
+end
+
+local function fightSaberBoss(now, char, hrp, prefix)
+	local model = findEnemyByPrefix(prefix)
+	if not model then
+		return false
+	end
+	local target = makeSaberTarget(model)
+	if not target then
+		return false
+	end
+	ensureCombat()
+	farmState.saberBossPos = target.part.Position
+	if now >= farmState.saberPullAt then
+		farmState.saberPullAt = now + 0.1
+		pullMobsToAnchor(hrp.Position, { target })
+	end
+	local delay = math.clamp(tonumber(State["farm.auraDelay"]) or 100, 30, 1000) / 1000
+	if now >= farmState.saberAttackAt then
+		farmState.saberAttackAt = now + math.min(delay, 0.12)
+		performFastAttack(char, { target }, 200)
+	end
+	local pct = target.hum.MaxHealth > 0 and math.floor(target.hum.Health / target.hum.MaxHealth * 100) or 0
+	farmState.statusTarget = string.format("%s HP %d%%", model.Name, pct)
+	return true
+end
+
+local function tryPickupSaberDrop()
+	if hasTool("Saber") then
+		return true
+	end
+	local function touchObj(obj)
+		if not obj then
+			return
+		end
+		if obj:IsA("BasePart") then
+			touchPart(obj)
+		elseif obj:IsA("Model") or obj:IsA("Tool") then
+			local handle = obj:FindFirstChild("Handle") or obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+			if handle then
+				touchPart(handle)
+			end
+		end
+	end
+	local roots = { workspace }
+	for _, folderName in ipairs({ "Tools", "Items", "Drops", "Folder" }) do
+		local folder = workspace:FindFirstChild(folderName)
+		if folder then
+			roots[#roots + 1] = folder
+		end
+	end
+	local char = LocalPlayer.Character
+	for _, root in ipairs(roots) do
+		for _, obj in ipairs(root:GetChildren()) do
+			if obj ~= char and (obj:IsA("Tool") or obj:IsA("Model") or obj:IsA("BasePart")) then
+				if string.find(string.lower(obj.Name), "saber", 1, true) then
+					touchObj(obj)
+				end
+			end
+		end
+	end
+	return hasTool("Saber")
+end
+
+local function stopAutoSaberToggle()
+	if Setters["farm.autoSaber"] then
+		Setters["farm.autoSaber"](false)
+	else
+		State["farm.autoSaber"] = false
+	end
+	if scheduleSave then
+		pcall(scheduleSave)
+	end
+end
+
+local function touchPair(a, b)
+	if not a or not b then
+		return
+	end
+	if type(firetouchinterest) == "function" then
+		pcall(function()
+			firetouchinterest(a, b, 0)
+			firetouchinterest(a, b, 1)
+		end)
+	end
+end
+
+local function getSaberMapFolder(...)
+	local node = workspace:FindFirstChild("Map")
+	for _, name in ipairs({ ... }) do
+		if not node then
+			return nil
+		end
+		node = node:FindFirstChild(name)
+	end
+	return node
+end
+
+local function touchSaberObject(obj)
+	if not obj then
+		return
+	end
+	if obj:IsA("BasePart") then
+		touchPart(obj)
+	elseif obj:IsA("Model") or obj:IsA("Tool") or obj:IsA("Folder") then
+		local part = obj:FindFirstChildWhichIsA("BasePart", true)
+		if part then
+			touchPart(part)
+		end
+	end
+end
+
+local function speedUpSaberProgress(now, interval)
+	if farmState.saberProgressAt > now + interval then
+		farmState.saberProgressAt = now + interval
+	end
+end
+
+local function resetAutoSaberState()
+	farmState.saberProgress = nil
+	farmState.saberProgressAt = 0
+	farmState.saberStage = nil
+	farmState.saberSub = nil
+	farmState.saberActAt = 0
+	farmState.saberStuck = 0
+	farmState.saberPullAt = 0
+	farmState.saberAttackAt = 0
+	farmState.saberBossPos = nil
+	farmState.saberPlateIndex = 1
+	farmState.saberPlateAt = 0
+end
+
+local function handleAutoSaber(now, char, hrp)
+	local speed = farmState.autoFlySpeed or 120
+	if getCurrentSea() ~= 1 then
+		farmState.statusPhase = "Auto Saber: only works in Sea 1"
+		farmState.statusTarget = "Wrong sea"
+		return false
+	end
+	if getLevel() < 200 then
+		farmState.statusPhase = "Auto Saber: requires Lv 200+"
+		farmState.statusTarget = "Level up first"
+		return false
+	end
+	if hasTool("Saber") then
+		farmState.statusPhase = "Auto Saber: Saber obtained!"
+		farmState.statusTarget = "Done"
+		stopAutoSaberToggle()
+		return true
+	end
+	if farmState.saberProgressAt == 0 or now >= farmState.saberProgressAt then
+		farmState.saberProgressAt = now + 1.0
+		local p = getSaberProgress()
+		if p then
+			farmState.saberProgress = p
+		end
+	end
+	local prog = farmState.saberProgress
+	if not prog then
+		farmState.statusPhase = "Auto Saber: waiting for quest data"
+		farmState.statusTarget = "No data"
+		return false
+	end
+
+	local stage, stageKey
+	local missingPlate = getMissingPlate(prog)
+	if prog.UsedRelic then
+		stage, stageKey = "expert", "expert"
+	elseif prog.KilledMob then
+		stage, stageKey = "relic", "relic"
+	elseif prog.UsedCup then
+		if not prog.TalkedSon then
+			stage, stageKey = "richson", "richson"
+		else
+			stage, stageKey = "mob", "mob"
+		end
+	elseif prog.UsedTorch then
+		stage, stageKey = "cup", "cup"
+	elseif missingPlate ~= nil then
+		stage, stageKey = "plate", "plate:" .. tostring(missingPlate)
+	else
+		stage, stageKey = "torch", "torch"
+	end
+
+	if farmState.saberStage ~= stageKey then
+		farmState.saberStage = stageKey
+		farmState.saberSub = nil
+		farmState.saberStuck = 0
+		farmState.saberActAt = 0
+		farmState.saberPlateIndex = 1
+		farmState.saberPlateAt = 0
+	end
+
+	-- 1) Jungle puzzle plates: try the remote first, then touch the plate buttons.
+	if stage == "plate" then
+		farmState.statusPhase = "Auto Saber: pressing puzzle plates"
+		farmState.statusTarget = "Plate " .. tostring(missingPlate)
+		if farmState.saberStuck < 4 then
+			if now >= farmState.saberActAt then
+				farmState.saberActAt = now + 0.7
+				farmState.saberStuck = farmState.saberStuck + 1
+				invokeSaber("Plate", missingPlate)
+				farmState.saberProgressAt = 0
+			end
+		else
+			local buttons = getSaberPlateButtons()
+			if #buttons == 0 then
+				if now >= farmState.saberActAt then
+					farmState.saberActAt = now + 1.0
+					invokeSaber("Plate", missingPlate)
+					farmState.saberProgressAt = 0
+				end
+			else
+				local idx = ((farmState.saberPlateIndex - 1) % #buttons) + 1
+				local btn = buttons[idx]
+				local goal = btn.Position + Vector3.new(0, 3, 0)
+				local arrived = travelTo(goal, speed, 6, true)
+				if arrived then
+					if now >= farmState.saberPlateAt then
+						touchPart(btn)
+						farmState.saberPlateAt = now + 1.2
+						farmState.saberPlateIndex = idx + 1
+						farmState.saberProgressAt = 0
+					end
+				else
+					farmState.statusPhase = "Auto Saber: touching plates"
+					farmState.statusTarget = string.format("Plate %d/%d", idx, #buttons)
+				end
+			end
+		end
+		return true
+	end
+
+	-- 2) Torch: pick it up in the Jungle, burn the curtain in the Desert.
+	if stage == "torch" then
+		if hasTool("Torch") then
+			farmState.statusPhase = "Auto Saber: burning the curtain"
+			farmState.statusTarget = "Torch"
+			local arrived = travelTo(SABER_POS.burn, speed, 8, true)
+			if arrived and now >= farmState.saberActAt then
+				farmState.saberActAt = now + 0.8
+				farmState.saberStuck = farmState.saberStuck + 1
+				local torch = equipToolByName("Torch")
+				invokeSaber("DestroyTorch")
+				local fire = getSaberMapFolder("Desert", "Burn", "Fire")
+				if torch and fire and fire:IsA("BasePart") then
+					local handle = torch:FindFirstChild("Handle")
+					if handle and handle:IsA("BasePart") then
+						touchPair(handle, fire)
+					end
+					touchPart(fire)
+				end
+				farmState.saberProgressAt = 0
+			end
+		else
+			farmState.statusPhase = "Auto Saber: getting the Torch"
+			farmState.statusTarget = "Torch"
+			local arrived = travelTo(SABER_POS.torch, speed, 8, true)
+			if arrived and now >= farmState.saberActAt then
+				farmState.saberActAt = now + 0.8
+				farmState.saberStuck = farmState.saberStuck + 1
+				invokeSaber("GetTorch")
+				touchSaberObject(getSaberMapFolder("Jungle", "Torch"))
+				farmState.saberProgressAt = 0
+			end
+		end
+		return true
+	end
+
+	-- 3) Cup: pick it up in the Desert, fill it at the Icicle, give it to Sick Man.
+	if stage == "cup" then
+		if not hasTool("Cup") then
+			farmState.saberSub = "getcup"
+			farmState.statusPhase = "Auto Saber: getting the Cup"
+			farmState.statusTarget = "Cup"
+			local arrived = travelTo(SABER_POS.cup, speed, 8, true)
+			if arrived and now >= farmState.saberActAt then
+				farmState.saberActAt = now + 0.8
+				farmState.saberStuck = farmState.saberStuck + 1
+				invokeSaber("GetCup")
+				touchSaberObject(getSaberMapFolder("Desert", "Cup"))
+				farmState.saberProgressAt = 0
+			end
+		elseif farmState.saberSub ~= "sick" then
+			farmState.saberSub = "fill"
+			farmState.statusPhase = "Auto Saber: filling the Cup"
+			farmState.statusTarget = "Icicle"
+			local arrived = travelTo(SABER_POS.ice, speed, 8, true)
+			if arrived and now >= farmState.saberActAt then
+				farmState.saberActAt = now + 0.9
+				farmState.saberStuck = farmState.saberStuck + 1
+				local cup = equipToolByName("Cup")
+				if cup then
+					invokeSaber("FillCup", cup)
+				end
+				farmState.saberSub = "sick"
+				farmState.saberProgressAt = 0
+			end
+		else
+			farmState.statusPhase = "Auto Saber: giving the Cup to Sick Man"
+			farmState.statusTarget = "Sick Man"
+			local arrived = travelTo(SABER_POS.sick, speed, 8, true)
+			if arrived and now >= farmState.saberActAt then
+				farmState.saberActAt = now + 0.9
+				farmState.saberStuck = farmState.saberStuck + 1
+				invokeSaber("SickMan")
+				farmState.saberProgressAt = 0
+				if farmState.saberStuck >= 5 then
+					-- Sick Man did not accept the cup: refill it and try again.
+					farmState.saberSub = "fill"
+					farmState.saberStuck = 0
+				end
+			end
+		end
+		return true
+	end
+
+	-- 4) Rich Son gives the next step of the quest.
+	if stage == "richson" then
+		farmState.statusPhase = "Auto Saber: talking to Rich Man"
+		farmState.statusTarget = "Rich Son"
+		local arrived = travelTo(SABER_POS.rich, speed, 8, true)
+		if arrived and now >= farmState.saberActAt then
+			farmState.saberActAt = now + 0.9
+			farmState.saberStuck = farmState.saberStuck + 1
+			invokeSaber("RichSon")
+			farmState.saberProgressAt = 0
+		end
+		return true
+	end
+
+	-- 5) Defeat Mob Leader on the Mob Island.
+	if stage == "mob" then
+		farmState.statusPhase = "Auto Saber: Mob Leader"
+		if fightSaberBoss(now, char, hrp, "Mob Leader") then
+			speedUpSaberProgress(now, 0.4)
+			return true
+		end
+		farmState.statusPhase = "Auto Saber: waiting for Mob Leader"
+		local arrived = travelTo(SABER_POS.mob, speed, 10, true)
+		farmState.statusTarget = arrived and "Waiting for Mob Leader" or "Mob Island"
+		speedUpSaberProgress(now, 0.4)
+		return true
+	end
+
+	-- 6) Claim the Relic from Rich Son, then place it at the Jungle door.
+	if stage == "relic" then
+		if hasTool("Relic") then
+			farmState.statusPhase = "Auto Saber: placing the Relic"
+			farmState.statusTarget = "Jungle door"
+			local arrived = travelTo(SABER_POS.relic, speed, 8, true)
+			if arrived and now >= farmState.saberActAt then
+				farmState.saberActAt = now + 0.9
+				farmState.saberStuck = farmState.saberStuck + 1
+				local relic = equipToolByName("Relic")
+				invokeSaber("PlaceRelic")
+				local invis = getSaberMapFolder("Jungle", "Final", "Invis")
+				if relic and invis and invis:IsA("BasePart") then
+					local handle = relic:FindFirstChild("Handle")
+					if handle and handle:IsA("BasePart") then
+						touchPair(handle, invis)
+					end
+					touchPart(invis)
+				end
+				farmState.saberProgressAt = 0
+			end
+		else
+			farmState.statusPhase = "Auto Saber: claiming the Relic"
+			farmState.statusTarget = "Rich Man"
+			local arrived = travelTo(SABER_POS.rich, speed, 8, true)
+			if arrived and now >= farmState.saberActAt then
+				farmState.saberActAt = now + 0.9
+				farmState.saberStuck = farmState.saberStuck + 1
+				invokeSaber("RichSon")
+				farmState.saberProgressAt = 0
+			end
+		end
+		return true
+	end
+
+	-- 7) Defeat Saber Expert inside the Jungle room and pick up the Saber.
+	if stage == "expert" then
+		farmState.statusPhase = "Auto Saber: Saber Expert"
+		if fightSaberBoss(now, char, hrp, "Saber Expert") then
+			speedUpSaberProgress(now, 0.4)
+			return true
+		end
+		if tryPickupSaberDrop() then
+			farmState.statusPhase = "Auto Saber: Saber obtained!"
+			farmState.statusTarget = "Done"
+			stopAutoSaberToggle()
+			return true
+		end
+		farmState.statusPhase = "Auto Saber: waiting for Saber Expert"
+		local goal = farmState.saberBossPos or SABER_POS.shanks
+		local arrived = travelTo(goal, speed, 8, true)
+		farmState.statusTarget = arrived and "Waiting at Saber room" or "Saber Expert room"
+		if arrived then
+			tryPickupSaberDrop()
+		end
+		speedUpSaberProgress(now, 0.4)
+		return true
+	end
+	return false
 end
 
 local function updateKillAura(now, char, hrp)
@@ -3692,6 +4350,8 @@ local function updateFarmStatus(now)
 		or State["farm.autoQuest"] == true
 		or State["farm.autoChest"] == true
 		or State["farm.autoFruit"] == true
+		or State["farm.autoSaber"] == true
+		or State["farm.autoStat"] == true
 		or State["farm.killAura"] == true
 	if headerStatusLabel then
 		headerStatusLabel.Text = anyFarm and (farmState.manualActive and "MANUAL FLIGHT" or "FARM ACTIVE") or "SYSTEM ONLINE"
@@ -3759,6 +4419,7 @@ local function farmTick()
 		or State["farm.autoChest"] == true
 		or State["farm.autoFruit"] == true
 		or State["farm.autoQuest"] == true
+		or State["farm.autoSaber"] == true
 	if not anyTravel and farmState.flyTween then
 		cancelFly()
 	end
@@ -3819,9 +4480,27 @@ local function farmTick()
 		end
 	end
 
+	updateAutoStat(now)
+
 	if ultimaOn then
 		handleUltima(now, char, hrp)
 		return
+	end
+
+	if State["farm.autoSaber"] == true then
+		if not farmState.autoSaberWasOn then
+			farmState.autoSaberWasOn = true
+			resetAutoSaberState()
+			farmState.statusPhase = "Auto Saber starting"
+		end
+		if handleAutoSaber(now, char, hrp) then
+			return
+		end
+	elseif farmState.autoSaberWasOn then
+		farmState.autoSaberWasOn = false
+		farmState.saberStage = nil
+		farmState.saberSub = nil
+		farmState.saberProgress = nil
 	end
 
 	updateKillAura(now, char, hrp)
