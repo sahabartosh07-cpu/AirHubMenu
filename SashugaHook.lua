@@ -829,6 +829,7 @@ local ALL_TABS = {
 				{ title = "Settings & Info", controls = {
 					Button("custom.danceWheel", "Dance Wheel [J]", "dance_wheel"),
 					Button("custom.stopDance", "Stop Dance", "dance_stop"),
+					Button("custom.bunnyRig", "Bunny: Switch Rig", "bunny_rig"),
 					Button("custom.previewDash", "Preview Dash", "preview_dash"),
 					Button("custom.previewJump", "Preview Jump", "preview_jump"),
 					Button("custom.previewStrike", "Preview Strike", "preview_strike"),
@@ -6606,6 +6607,13 @@ function MorphStudio.init()
 				-- Rotate the costume about ankle height, never the character root.
 				body=CFrame.new(-origin)*body*CFrame.new(origin)
 			end
+			if dance==4 and owned.mode=="Joints" then
+				-- The compatibility renderer uses a single piece per limb.
+				left=CFrame.Angles(2.46*armMix,0,.54*armMix)
+				right=CFrame.Angles(.21*armMix,0,-.17*armMix)
+				leftLeg=leftLeg*CFrame.Angles(.39*kneeL,0,0)
+				rightLeg=rightLeg*CFrame.Angles(.39*kneeR,0,0)
+			end
 			for i=legs and 1 or 3,4 do
 				local sign=(i==1 or i==4) and 1 or -1
 				local angle=sign*stride*(i<=2 and legs or arms)*(i<=2 and 1 or 1-blend)
@@ -6623,10 +6631,36 @@ function MorphStudio.init()
 				local extra=i==3 and left or i==4 and right or i==1 and leftLeg or rightLeg
 				frames[i]=(amount==0 and blend==0) and identity or (CFrame.new(p+up)*extra*CFrame.Angles(angle,0,0)*CFrame.new(-p))
 			end
-			if dance==4 then bendPose(frames,def,detail,origin,scale,kneeL,kneeR,armMix) end
+			if dance==4 and owned.mode~="Joints" then bendPose(frames,def,detail,origin,scale,kneeL,kneeR,armMix) end
 			local bob=detail and math.sin(phase)^2*amount*.04*scale or 0
 			local anchor=CFrame.new(0,bob,0)*body
 			for _,entry in ipairs(owned.visor) do entry[1].C0=anchor*entry[3] end
+			if owned.mode=="Bones" or owned.mode=="Joints" then
+				-- Neither renderer calls EditableMesh setters once the outfit is on.
+				for _,piece in ipairs(owned.pieces) do
+					local cf
+					if piece.nodes then
+						for slot,node in pairs(piece.nodes) do
+							local tr=frames[dance==4 and slot or node.joint]
+							if node.last~=tr then
+								node.bone.Transform=CFrame.new((tr*piece.center-piece.center)*scale)*tr.Rotation
+								node.last=tr
+							end
+						end
+						cf=anchor*piece.offset
+					elseif piece.rigid then
+						local tr=frames[piece.rigid]
+						cf=anchor*CFrame.new((tr*piece.center)*scale-origin)*tr.Rotation
+					else
+						cf=anchor*piece.offset
+					end
+					if piece.lastCF~=cf then
+						piece.weld.C0=cf
+						piece.lastCF=cf
+					end
+				end
+				return
+			end
 			if owned.pieces then
 				for _,piece in ipairs(owned.pieces) do
 					local mesh=piece.mesh
@@ -6709,6 +6743,63 @@ function MorphStudio.init()
 		return codec:DecompressBuffer(data,Enum.CompressionAlgorithm.Zstd)
 	end
 
+	-- Bind once, not once per animation. Bind transforms are mesh-local;
+	-- at rest every joint is identity. Keep both the outline and body on
+	-- the exact same source weights and hinge bands.
+	local function bindSkeleton(section,id)
+		local mesh=section.mesh
+		local prefix="SHBG_"..id.."_"
+		local rootName=prefix.."Base"
+		local rootId=mesh:AddBone({Name=rootName,CFrame=CFrame.new(),Virtual=false})
+		local nodes={}
+		local rootOnly,full={rootId},{1}
+		section.nodes=nodes
+		section.rootName=rootName
+		local weights={}
+		return function(vertex,joint,point,influence)
+			if joint==0 or influence<=0 then
+				mesh:SetVertexBones(vertex,rootOnly)
+				mesh:SetVertexBoneWeights(vertex,full)
+				return
+			end
+			local slot=bendSlot("bunny",joint,point.Y)
+			local node=nodes[slot]
+			if not node then
+				local name=prefix..slot
+				local bone=mesh:AddBone({Name=name,ParentId=rootId,CFrame=CFrame.new(),Virtual=false})
+				node={joint=joint,name=name,single={bone},pair={rootId,bone}}
+				nodes[slot]=node
+			end
+			if influence==1 then
+				mesh:SetVertexBones(vertex,node.single)
+				mesh:SetVertexBoneWeights(vertex,full)
+			else
+				local pair=weights[influence]
+				if not pair then pair={1-influence,influence};weights[influence]=pair end
+				mesh:SetVertexBones(vertex,node.pair)
+				mesh:SetVertexBoneWeights(vertex,pair)
+			end
+		end
+	end
+
+	local function attachSkeleton(section)
+		local part=section.part
+		assert(part.HasSkinnedMesh,"Native skinning unavailable")
+		local function attach(parent,name)
+			local bone=parent:FindFirstChild(name) or Instance.new("Bone")
+			bone.Name=name
+			bone.CFrame=CFrame.new()
+			bone.Transform=CFrame.new()
+			bone.Parent=parent
+			return bone
+		end
+		local base=attach(part,section.rootName)
+		for _,node in pairs(section.nodes) do
+			node.bone=attach(base,node.name)
+			node.pair,node.single=nil,nil
+		end
+	end
+
 	local function importPiece(id,owned,live,scale,floor,root,object,bytes,faces,rigid)
 		bytes=bytes or decode(id)
 		local outline=id:sub(1,4)=="Line"
@@ -6746,6 +6837,7 @@ function MorphStudio.init()
 		local function pause() task.wait();assert(live(),"Cancelled") end
 		local verts=table.create(nv)
 		local uv,normals=not outline and table.create(nv),not outline and table.create(nv)
+		local bind=owned.mode=="Bones" and bindSkeleton(section,id)
 		local imported=0
 		for k=0,nv-1 do
 			if not used or used[k] then
@@ -6760,7 +6852,9 @@ function MorphStudio.init()
 					normals[k]=mesh:AddNormal(normal)
 					uv[k]=mesh:AddUV(Vector2.new(buffer.readu16(bytes,p+17)/65535,buffer.readu16(bytes,p+19)/65535))
 				end
-				if joint>0 and influence>0 then
+				if bind then
+					bind(verts[k],joint,pos,influence)
+				elseif owned.mode~="Joints" and joint>0 and influence>0 then
 					-- The rigid section is welded; only the bent hinge slots need local edits.
 					local slot=bendSlot("bunny",joint,pos.Y)
 					if not rigid or slot~=joint+4*bands then
@@ -6808,6 +6902,7 @@ function MorphStudio.init()
 			part.Color=Color3.fromRGB(4,4,8)
 		end
 		part.Size=part.Size*scale
+		if section.nodes then attachSkeleton(section) end
 		local localPose=CFrame.new(center*scale-Vector3.new(0,floor,0))
 		part.CFrame=root.CFrame*localPose
 		local weld=Instance.new("Weld")
@@ -6855,6 +6950,40 @@ function MorphStudio.init()
 		end
 	end
 
+	-- Compatibility for clients that cannot bind editable meshes. Each
+	-- original triangle goes to one piece. Choose the dominant influence
+	-- at its centroid; the weld then drives the entire piece.
+	local function importJoints(id,owned,live,scale,floor,root,object)
+		local bytes=decode(id)
+		local stride=id:sub(1,4)=="Line" and 14 or 21
+		local nv,nt=buffer.readu16(bytes,0),buffer.readu16(bytes,2)
+		local offset=16+nv*stride
+		assert(nv<=60000 and nt<=20000 and buffer.len(bytes)==offset+nt*6,"Invalid part data")
+		local joint,weight={},{}
+		for k=0,nv-1 do
+			local p=16+stride*k
+			joint[k]=buffer.readu8(bytes,p+12)
+			weight[k]=joint[k]==0 and 0 or buffer.readu8(bytes,p+13)
+		end
+		local bins={[0]={},{},{},{},{}}
+		for i=0,nt-1 do
+			local p=offset+i*6
+			local a,b,c=buffer.readu16(bytes,p),buffer.readu16(bytes,p+2),buffer.readu16(bytes,p+4)
+			local x,y,z=weight[a],weight[b],weight[c]
+			local j=0
+			if x+y+z>382 then
+				j=x>=y and x>=z and joint[a] or y>=z and joint[b] or joint[c]
+			end
+			table.insert(bins[j],{a,b,c})
+			if i%2400==2399 then task.wait();assert(live(),"Cancelled") end
+		end
+		for j=0,4 do
+			if #bins[j]>0 then
+				importPiece(id,owned,live,scale,floor,root,object,bytes,bins[j],j~=0 and j or nil)
+			end
+		end
+	end
+
 	local function originalCostume(holder,root)
 		local char=root.Parent
 		local hum=assert(char:FindFirstChildOfClass("Humanoid"),"Character not ready")
@@ -6867,6 +6996,7 @@ function MorphStudio.init()
 		local function live()
 			return active and not destroyed and skinState.model==holder and root.Parent==char and holder.Parent==char
 		end
+		skinState.bunnyActive=nil
 		local model=Instance.new("Model")
 		model.Name="Original"
 		local function releasePieces()
@@ -6899,14 +7029,23 @@ function MorphStudio.init()
 						loader(id,owned,live,scale,floor,root,model)
 					end
 				end
-				local loaded, splitError=pcall(loadPieces,importSplit)
-				if not loaded and live() then
-					-- The EditableMesh budget differs by device. Retry the original
-					-- four-section loader if the extra rigid parts cannot be allocated.
-					releasePieces()
-					task.wait()
-					if not live() then return end
-					warn(PROJECT.tag.."Bunny Girl split meshes unavailable: "..tostring(splitError))
+				local first=skinState.bunnyRig or "Bones"
+				local function attempt(mode,loader)
+					if not live() then return false end
+					owned.mode=mode
+					local loaded,reason=pcall(loadPieces,loader)
+					if loaded then return true end
+					if live() then
+						releasePieces()
+						warn(PROJECT.tag.."Bunny Girl "..mode.." unavailable: "..tostring(reason))
+						task.wait()
+					end
+					return false
+				end
+				if not (first=="Bones" and attempt("Bones",importPiece))
+					and not (first~="Soft" and attempt("Joints",importJoints))
+					and not attempt("Soft",importSplit) and live() then
+					owned.mode="4-part"
 					loadPieces(importPiece)
 				end
 				if not live() then return end
@@ -6927,7 +7066,8 @@ function MorphStudio.init()
 				local def={style="bunny",duration=.42,center=Vector3.zero,leg=.38,arm=.37,lift=.14,toe=.86,
 					pivots={v(-.489,2.669,-.064),v(.303,2.661,-.054),v(-.586,4.031,.033),v(.357,4.017,.041)}}
 				animate(def,root,hum,scale,floor,live,owned)
-				status(loaded and "Bunny Girl  •  Original Fast" or "Bunny Girl  •  Original 4-part")
+				skinState.bunnyActive=owned.mode
+				status("Bunny Girl  •  "..owned.mode)
 			end)
 			if not ok and live() then
 				clearSkinMorph()
@@ -7619,6 +7759,18 @@ Actions.bunny_morph = function()
 end
 Actions.plush_morph = function()
 	beginSkinMorph("PlushCQ",MorphStudio.plush)
+end
+-- Explicit opt-in renderer change. Never intercept gameplay keys.
+Actions.bunny_rig=function()
+	if skinState.activeName~="Bunny Girl" or not skinState.bunnyActive then
+		local label=StatusLabels["custom.skinStatus"]
+		if label and skinState.activeName~="Bunny Girl" then label.Text="Select Bunny Girl first" end
+		return
+	end
+	local mode=skinState.bunnyActive
+	skinState.bunnyRig=mode=="Bones" and "Joints" or mode=="Joints" and "Soft" or "Bones"
+	clearSkinMorph()
+	Actions.bunny_morph()
 end
 Actions.talia_morph = function()
 	beginSkinMorph("Talia Yang",MorphStudio.talia)
