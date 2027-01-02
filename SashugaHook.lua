@@ -23,7 +23,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local PROJECT = {
 	name = "Sashuga Hook",
-	version = "2027.01.13-hook",
+	version = "2027.01.14-hook",
 	tag = "[Sashuga Hook] ",
 	cursor = "SashugaHook_Cursor",
 	-- The primary key is first. Keep aliases so older menus still unload cleanly.
@@ -697,7 +697,7 @@ table.insert(TELEPORT_COLUMNS[2], { title = "Flight Controls", controls = {
 table.insert(TELEPORT_COLUMNS[2], { title = "Gacha", controls = {
 	Toggle("tp.autoGacha", "Auto Gacha", false),
 	Slider("tp.gachaDelay", "Gacha Delay (ms)", 200, 10000, 1000, 0),
-	Note("Automatically uses the Cousin Buy gacha roll."),
+	Note("Automatically rolls the Zioles Fruit Gacha."),
 } })
 
 local STAT_OPTIONS = { "Melee", "Defense", "Sword", "Gun", "Blox Fruit" }
@@ -724,7 +724,7 @@ local ALL_TABS = {
 					Toggle("farm.useSword", "Attack with Sword", false),
 					Toggle("farm.useGun", "Attack with Gun", false),
 					Toggle("farm.useFruit", "Attack with Blox Fruit", false),
-					Slider("farm.ultimaHeight", "Hover Height", 5, 150, 20, 0),
+					Slider("farm.ultimaHeight", "Hover Height", 12, 150, 12, 0),
 					Slider("farm.ultimaRadius", "Pull / Attack Radius", 100, 5000, 600, 0),
 					Slider("farm.ultimaAttackDelay", "Attack Delay (ms)", 30, 1000, 80, 0),
 					Textbox("farm.blissId", "Bliss Sound ID", "135106210449794"),
@@ -2451,8 +2451,9 @@ local function getCharacter()
 	return char, hrp, hum
 end
 
--- Hover hold: anchor the root part in place so gravity cannot pull the character
--- down once it has arrived at the hover point (ULTIMA / waiting for mobs).
+-- Hover hold: pin the root part in place without anchoring it.
+-- Blox Fruits rejects RegisterHit while HumanoidRootPart.Anchored is true,
+-- so the position is held from RenderStepped (same method as public farms).
 local function releaseHover()
 	if not farmState.hoverHeld then
 		return
@@ -2476,10 +2477,10 @@ local function holdHover(pos)
 		return false
 	end
 	local ok = pcall(function()
+		hrp.Anchored = false
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		hrp.AssemblyAngularVelocity = Vector3.zero
 		hrp.CFrame = CFrame.new(pos)
-		hrp.Anchored = true
 	end)
 	if ok then
 		farmState.hoverHeld = true
@@ -2489,6 +2490,24 @@ local function holdHover(pos)
 	end
 	return ok
 end
+
+RunService.RenderStepped:Connect(function()
+	if not farmState.hoverHeld or not farmState.hoverPos then
+		return
+	end
+	local _, hrp = getCharacter()
+	if not hrp then
+		return
+	end
+	pcall(function()
+		if hrp.Anchored then
+			hrp.Anchored = false
+		end
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		hrp.AssemblyAngularVelocity = Vector3.zero
+		hrp.CFrame = CFrame.new(farmState.hoverPos)
+	end)
+end)
 
 local function cancelFly()
 	releaseHover()
@@ -3416,7 +3435,9 @@ local function pullMobsToAnchor(anchor, targets)
 	end)
 	local count = 0
 	for _, t in ipairs(targets) do
-		if count >= 150 then
+		-- Quest only needs a handful of mobs; pulling every mob in a huge
+		-- radius causes lag and lets ranged mobs melt the player.
+		if count >= 30 then
 			break
 		end
 		if not t.isPlayer then
@@ -3424,8 +3445,8 @@ local function pullMobsToAnchor(anchor, targets)
 			pcall(function()
 				local model = t.model
 				local part = t.part
-				-- Stack every pulled mob on the exact same point (inside each other)
-				-- and turn off collisions on every body part so overlapping bodies
+				-- Stack pulled mobs at the ground anchor, never at the player.
+				-- Turn off collisions on every body part so overlapping bodies
 				-- can never launch the player upward.
 				if model and model.Parent then
 					for _, d in ipairs(model:GetDescendants()) do
@@ -3438,10 +3459,6 @@ local function pullMobsToAnchor(anchor, targets)
 				part.AssemblyLinearVelocity = Vector3.zero
 				part.AssemblyAngularVelocity = Vector3.zero
 				part.CanCollide = false
-				if part.Size.X < 30 then
-					part.Size = Vector3.new(30, 30, 30)
-					part.Transparency = 1
-				end
 				if t.hum then
 					t.hum.WalkSpeed = 0
 					t.hum.JumpPower = 0
@@ -3648,17 +3665,51 @@ local function performFastAttack(char, targets, radius)
 		return
 	end
 	local types = getEnabledWeaponTypes()
-	farmState.weaponIndex = (farmState.weaponIndex % #types) + 1
-	local weaponType = types[farmState.weaponIndex]
-	-- Every mode uses the silent melee-style area hit (no swings, no clicks,
-	-- no camera aim). Sword mode equips a sword when one is available.
+	if farmState.weaponIndex < 1 or farmState.weaponIndex > #types then
+		farmState.weaponIndex = 1
+	end
+	local weaponType = nil
 	local tool = nil
-	if weaponType == "Sword" then
-		tool = getToolForType(char, "Sword")
+	local startIndex = farmState.weaponIndex
+	for offset = 0, #types - 1 do
+		local idx = ((startIndex - 1 + offset) % #types) + 1
+		local candidateType = types[idx]
+		local candidateTool = nil
+		if candidateType == "Melee" then
+			candidateTool = getToolForType(char, "Melee")
+			if not candidateTool then
+				candidateTool = getAuraWeapon(char)
+			end
+		else
+			candidateTool = getToolForType(char, candidateType)
+		end
+		if candidateType == "Melee" or candidateTool then
+			weaponType = candidateType
+			tool = candidateTool
+			farmState.weaponIndex = idx
+			break
+		end
 	end
-	if not tool then
-		tool = getAuraWeapon(char)
+	if not weaponType then
+		return
 	end
+
+	-- The selected tool must already be in the character's hand before we send
+	-- any attack remote. Otherwise the server still sees the previous tool and
+	-- the hit is treated as a melee hit even when Fruit/Gun is selected.
+	if tool then
+		local current = char:FindFirstChildOfClass("Tool")
+		if current ~= tool then
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if hum then
+				pcall(function()
+					hum:EquipTool(tool)
+				end)
+			end
+			return
+		end
+	end
+
 	if combatController then
 		pcall(function()
 			combatController.attacking = false
@@ -3669,34 +3720,34 @@ local function performFastAttack(char, targets, radius)
 			combatController.hitboxMagnitude = math.max(tonumber(radius) or 60, 60)
 		end)
 	end
-	local primaryHead = nil
-	local allParts = {}
+
+	local primaryPart = nil
+	local primaryRoot = nil
+	local hits = {}
 	for _, t in ipairs(targets) do
 		local model = t.model
 		if model and model.Parent then
-			local hitPart = getHitPart(model) or t.head or t.part
-			if not primaryHead and hitPart then
-				primaryHead = model:FindFirstChild("Head") or hitPart
-			end
-			local added = false
-			for _, part in ipairs(model:GetChildren()) do
-				if part:IsA("BasePart") then
-					allParts[#allParts + 1] = { model, part }
-					added = true
+			local rootPart = model:FindFirstChild("HumanoidRootPart") or getHitPart(model) or t.part
+			if rootPart and rootPart:IsA("BasePart") then
+				-- Same one-hit-per-character format used by working Blox Fruits
+				-- fast-attack modules: { Character, RootPart }.
+				hits[#hits + 1] = { model, rootPart }
+				if not primaryPart then
+					primaryPart = model:FindFirstChild("Head") or rootPart
+					primaryRoot = rootPart
 				end
-			end
-			if not added and hitPart and hitPart.Parent then
-				allParts[#allParts + 1] = { model, hitPart }
 			end
 		end
 	end
-	if not primaryHead or #allParts == 0 then
+	if not primaryPart or #hits == 0 then
 		return
 	end
 
-	-- Melee / Sword / Fruit / Gun all use the encrypted hit packet for area damage.
-	local function sendAreaHit()
-		encryptedRegisterHit(primaryHead, allParts)
+	farmState.combo = ((farmState.combo or 0) % 4) + 1
+	local combo = farmState.combo
+
+	local function sendMeleeHit()
+		encryptedRegisterHit(primaryPart, hits)
 		if netAttack and netHit then
 			local hitId = farmState.hitId
 			if not hitId then
@@ -3708,15 +3759,177 @@ local function performFastAttack(char, targets, radius)
 				end
 			end
 			pcall(function()
-				netAttack:FireServer()
-				netHit:FireServer(primaryHead, allParts, {}, hitId)
+				netAttack:FireServer(0.4, combo)
+				netHit:FireServer(primaryPart, hits, {}, hitId)
 			end)
 		end
 	end
-	sendAreaHit()
-	-- Gun and Blox Fruit modes intentionally reuse the exact same silent melee
-	-- hit path. Tool activation, LeftClickRemote, camera aim and clicks are not
-	-- used, so they cannot fail to register or trigger animations.
+
+	local attacked = false
+
+	if weaponType == "Blox Fruit" then
+		local lcr = tool and (tool:FindFirstChild("LeftClickRemote") or tool:FindFirstChild("LeftClickRemote", true))
+		local fruitName = tool and tostring(tool.Name) or ""
+		if lcr then
+			-- Copied from the working Omgshit FastAttack fruit M1 logic.
+			local normalClick = fruitName == "Light-Light" or fruitName == "Ice-Ice"
+			local fruitClick = fruitName == "Blade-Blade" or fruitName == "Gas-Gas"
+			if normalClick then
+				sendMeleeHit()
+				attacked = true
+			elseif fruitClick then
+				local hrp = char:FindFirstChild("HumanoidRootPart")
+				if hrp then
+					local sent = false
+					for _, t in ipairs(targets) do
+						local part = t.part or (t.model and t.model:FindFirstChild("HumanoidRootPart"))
+						if part and part.Parent then
+							local dir = part.Position - hrp.Position
+							if dir.Magnitude > 0.01 then
+								pcall(function()
+									lcr:FireServer(dir.Unit, combo)
+								end)
+								sent = true
+							end
+						end
+					end
+					if not sent then
+						pcall(function()
+							lcr:FireServer(Vector3.new(0.01, -500, 0.01), 1, true)
+						end)
+					end
+					attacked = true
+				end
+			else
+				-- Most fruits use the in-place M1 click; this is the exact
+				-- silent fruit M1 packet used by current fast-attack scripts.
+				pcall(function()
+					lcr:FireServer(Vector3.new(0.01, -500, 0.01), 1, true)
+				end)
+				attacked = true
+			end
+		else
+			-- Rare fruit tools without LeftClickRemote fall back to normal click.
+			sendMeleeHit()
+			attacked = true
+		end
+	elseif weaponType == "Gun" then
+		local modules = ReplicatedStorage:FindFirstChild("Modules")
+		local net = modules and modules:FindFirstChild("Net")
+		local shoot = net and (net:FindFirstChild("RE/ShootGunEvent") or net:FindFirstChild("ShootGunEvent"))
+		if not shoot then
+			shoot = ReplicatedStorage:FindFirstChild("RE/ShootGunEvent")
+		end
+		local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+		local validator = remotes and remotes:FindFirstChild("Validator2")
+
+		local function getGunValidatorArgs()
+			local fn = farmState.gunShootFn
+			if fn == nil then
+				local ok, result = pcall(function()
+					local controllers = ReplicatedStorage:FindFirstChild("Controllers")
+					local controller = controllers and controllers:FindFirstChild("CombatController")
+					if not controller then
+						controller = ReplicatedStorage:FindFirstChild("CombatController")
+					end
+					if not controller then
+						return nil
+					end
+					local mod = require(controller)
+					return mod and mod.Attack
+				end)
+				if ok and type(result) == "function" then
+					fn = result
+					farmState.gunShootFn = fn
+				elseif ok and result == false then
+					farmState.gunShootFn = false
+				end
+			end
+			if type(fn) ~= "function" then
+				return nil
+			end
+			local gu = (type(getupvalue) == "function" and getupvalue) or (type(debug) == "table" and debug.getupvalue)
+			local su = (type(setupvalue) == "function" and setupvalue) or (type(debug) == "table" and debug.setupvalue)
+			if type(gu) ~= "function" or type(su) ~= "function" then
+				return nil
+			end
+			local ok, a, b = pcall(function()
+				local u12, u13, u14, u15, u16, u17, u18, u19 = gu(fn, 12), gu(fn, 13), gu(fn, 14), gu(fn, 15), gu(fn, 16), gu(fn, 17), gu(fn, 18), gu(fn, 19)
+				local oldLayout = type(u18) == "number" and math.abs(u18 - 1099511627776) < 1
+				if oldLayout then
+					local v53, v54, v55, v56, v57, v58, v59 = u13, u14, u15, u16, u17, u18, u19
+					if type(v53) ~= "number" or type(v54) ~= "number" or type(v55) ~= "number" or type(v56) ~= "number" or type(v57) ~= "number" or type(v58) ~= "number" or type(v59) ~= "number" or v57 == 0 or v58 == 0 then
+						return nil
+					end
+					local v93 = v53 * v54
+					local v96 = (v55 * v54 + v53 * v56) % v57
+					v96 = (v96 * v57 + v93) % v58
+					v55 = math.floor(v96 / v57)
+					v53 = v96 - v55 * v57
+					v59 = v59 + 1
+					su(fn, 13, v53)
+					su(fn, 15, v55)
+					su(fn, 19, v59)
+					return math.floor(v96 / v58 * 16777215), v59
+				end
+				local v1, v2, v3, v4, v5, v6, v7 = u15, u13, u16, u17, u14, u12, u18
+				if type(v1) ~= "number" or type(v2) ~= "number" or type(v3) ~= "number" or type(v4) ~= "number" or type(v5) ~= "number" or type(v6) ~= "number" or type(v7) ~= "number" or v3 == 0 or v4 == 0 then
+					return nil
+				end
+				local v8 = v6 * v2
+				local v9 = (v5 * v2 + v6 * v1) % v3
+				v9 = (v9 * v3 + v8) % v4
+				v5 = math.floor(v9 / v3)
+				v6 = v9 - v5 * v3
+				v7 = v7 + 1
+				su(fn, 15, v1)
+				su(fn, 13, v2)
+				su(fn, 16, v3)
+				su(fn, 17, v4)
+				su(fn, 14, v5)
+				su(fn, 12, v6)
+				su(fn, 18, v7)
+				return math.floor(v9 / v4 * 16777215), v7
+			end)
+			if ok and type(a) == "number" and type(b) == "number" then
+				return a, b
+			end
+			return nil
+		end
+
+		if shoot and tool then
+			local gunName = tostring(tool.Name)
+			local targetPos = primaryPart.Position
+			local gunHits = { primaryRoot or primaryPart, math.random() }
+			local ok = pcall(function()
+				if validator then
+					local va, vb = getGunValidatorArgs()
+					if va and vb then
+						validator:FireServer(va, vb)
+					end
+				end
+				tool:SetAttribute("LocalTotalShots", (tool:GetAttribute("LocalTotalShots") or 0) + 1)
+				if gunName == "Skull Guitar" and tool:FindFirstChild("RemoteEvent") then
+					tool.RemoteEvent:FireServer("TAP", targetPos)
+				elseif gunName == "Bazooka" or gunName == "Cannon" then
+					shoot:FireServer(targetPos)
+				else
+					shoot:FireServer(targetPos, gunHits)
+				end
+			end)
+			if ok then
+				attacked = true
+			end
+		end
+	else
+		-- Melee / Sword use the server-validated RegisterAttack + RegisterHit path.
+		sendMeleeHit()
+		attacked = true
+	end
+
+	if attacked then
+		farmState.weaponIndex = (farmState.weaponIndex % #types) + 1
+	end
 end
 
 --// Auto Stat + Auto Saber
@@ -4388,7 +4601,7 @@ end
 local function handleUltima(now, char, hrp)
 	ensureCombat()
 	local speed = farmState.autoFlySpeed or 120
-	local height = math.clamp(tonumber(State["farm.ultimaHeight"]) or 20, 5, 150)
+	local height = math.clamp(tonumber(State["farm.ultimaHeight"]) or 12, 12, 150)
 	local radius = math.clamp(tonumber(State["farm.ultimaRadius"]) or 600, 100, 5000)
 	local attackDelay = math.clamp(tonumber(State["farm.ultimaAttackDelay"]) or 80, 30, 1000) / 1000
 	local desired = getDesiredQuest()
@@ -4582,23 +4795,24 @@ local function handleUltima(now, char, hrp)
 	end
 
 	local hoverPos = anchor + Vector3.new(0, height, 0)
-	local stackPos = hoverPos - Vector3.new(0, 2, 0)
 	local arrived = travelTo(hoverPos, speed, 6, true)
 	farmState.statusTarget = target.Name .. (arrived and " (hover)" or " (flying)")
 	farmState.statusPhase = string.format("ULTIMA farm %d/%d // %s", farmState.ultimaKills, req, arrived and "attacking" or "flying")
 
 	if now >= farmState.auraPullNext then
 		farmState.auraPullNext = now + 0.1
-		local pullList = getEnemiesInRadius(anchor, radius, mobName)
+		local pullList = getEnemiesInRadius(anchor, math.min(radius, 250), mobName)
 		farmState.statusAura = #pullList
-		pullMobsToAnchor(stackPos, pullList)
+		-- Keep pulled mobs on the ground anchor below the player, never on top
+		-- of the player. The player hovers at least 12 studs above this point.
+		pullMobsToAnchor(anchor, pullList)
 	end
 
 	if arrived and now >= farmState.auraNext then
 		farmState.auraNext = now + attackDelay
-		local attackTargets = getEnemiesInRadius(stackPos, math.min(radius, 250), mobName)
+		local attackTargets = getEnemiesInRadius(anchor, math.min(radius, 250), mobName)
 		if #attackTargets == 0 then
-			attackTargets = getEnemiesInRadius(stackPos, radius, mobName)
+			attackTargets = getEnemiesInRadius(anchor, radius, mobName)
 		end
 		if #attackTargets > 0 then
 			performFastAttack(char, attackTargets, math.max(120, radius))
@@ -4705,11 +4919,22 @@ local function farmTick()
 	if State["tp.autoGacha"] == true and now >= (farmState.nextGacha or 0) then
 		local delay = math.clamp(tonumber(State["tp.gachaDelay"]) or 1000, 200, 10000) / 1000
 		farmState.nextGacha = now + delay
-		local commF = getCommF()
-		if commF then
-			pcall(function()
-				commF:InvokeServer("Cousin", "Buy")
+		local modules = ReplicatedStorage:FindFirstChild("Modules")
+		local net = modules and modules:FindFirstChild("Net")
+		local gachaRF = net and (net:FindFirstChild("RF/GachaNetworkRF") or net:FindFirstChild("GachaNetworkRF"))
+		local invoked = false
+		if gachaRF and gachaRF:IsA("RemoteFunction") then
+			invoked = pcall(function()
+				return gachaRF:InvokeServer({ Context = "Purchase", BoxName = "ZiolesGacha" })
 			end)
+		end
+		if not invoked then
+			local commF = getCommF()
+			if commF then
+				pcall(function()
+					commF:InvokeServer("Cousin", "Buy")
+				end)
+			end
 		end
 	end
 	local ultimaOn = State["farm.ultima"] == true
