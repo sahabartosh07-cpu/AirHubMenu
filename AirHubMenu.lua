@@ -3419,7 +3419,13 @@ local function performFastAttack(char, targets, radius)
 	end
 end
 
---// Auto Stat
+--// Auto Stat + Auto Saber
+-- Wrapped in a do-block because Luau limits a function to 200 active locals
+-- and the main menu chunk already declares almost that many.
+
+local AutoFarm = {}
+
+do
 
 local function getStatPoints()
 	local ok, points = pcall(function()
@@ -3537,8 +3543,9 @@ local function invokeSaber(action, ...)
 	if not commF then
 		return false
 	end
+	local args = table.pack(...)
 	local ok, res = pcall(function()
-		return commF:InvokeServer("ProQuestProgress", action, ...)
+		return commF:InvokeServer("ProQuestProgress", action, table.unpack(args, 1, args.n))
 	end)
 	return ok, res
 end
@@ -4034,6 +4041,12 @@ local function handleAutoSaber(now, char, hrp)
 	return false
 end
 
+AutoFarm.updateStat = updateAutoStat
+AutoFarm.handleSaber = handleAutoSaber
+AutoFarm.resetSaber = resetAutoSaberState
+
+end
+
 local function updateKillAura(now, char, hrp)
 	if State["farm.killAura"] ~= true then
 		farmState.auraNext = 0
@@ -4480,7 +4493,7 @@ local function farmTick()
 		end
 	end
 
-	updateAutoStat(now)
+	AutoFarm.updateStat(now)
 
 	if ultimaOn then
 		handleUltima(now, char, hrp)
@@ -4490,10 +4503,10 @@ local function farmTick()
 	if State["farm.autoSaber"] == true then
 		if not farmState.autoSaberWasOn then
 			farmState.autoSaberWasOn = true
-			resetAutoSaberState()
+			AutoFarm.resetSaber()
 			farmState.statusPhase = "Auto Saber starting"
 		end
-		if handleAutoSaber(now, char, hrp) then
+		if AutoFarm.handleSaber(now, char, hrp) then
 			return
 		end
 	elseif farmState.autoSaberWasOn then
