@@ -4,11 +4,9 @@
 	Owner: sahabartosh07-cpu
 	Co-owner: jonnypups
 
-	Compact two-column menu. The Farm tab is functional for Blox Fruits:
-	Auto TP (quest mobs), Auto Quest, Auto Chest, Auto Fruit (with red
-	NO FRUITS + 1s siren), Kill Aura and AUTO FARM ULTIMA. Teleport and
-	Custom Skins (Tung Morph) tabs are included. All other tabs are inert UI
-	previews and contain no gameplay logic.
+	Compact two-column menu with Farm, Super Vision, Teleport, Custom Skins
+	and Functions. Aimbot, Visuals and Rivals are previews. Crosshair
+	includes the menu cursor setting.
 
 	Toggle menu: PageUp
 	Unload:      getgenv().SannyHook.Destroy()
@@ -151,6 +149,7 @@ local closePopup
 local beginPopup
 local selectTab
 local setVisible
+local syncCursor
 
 --// Config persistence (UI settings only; needs executor file API)
 
@@ -196,13 +195,16 @@ local function deserializeValue(s)
 	local tag = string.sub(s, 1, 2)
 	local rest = string.sub(s, 3)
 	if tag == "b:" then
-		return rest == "1"
+		if rest == "0" or rest == "1" then return rest == "1" end
+		return nil
 	elseif tag == "n:" then
-		return tonumber(rest)
+		local n = tonumber(rest)
+		if n and n == n and math.abs(n) < math.huge then return n end
+		return nil
 	elseif tag == "s:" then
 		return unescapeString(rest)
 	elseif tag == "c:" then
-		local r, g, b = string.match(rest, "(%d+),(%d+),(%d+)")
+		local r, g, b = string.match(rest, "^(%d+),(%d+),(%d+)$")
 		if r and g and b then
 			return Color3.fromRGB(
 				math.clamp(tonumber(r) or 0, 0, 255),
@@ -214,10 +216,20 @@ local function deserializeValue(s)
 	return nil
 end
 
-local function saveConfig()
-	if not hasFileApi then
-		return
+-- Only a valid read or a confirmed first run may enable disk writes.
+local config = { writable = false, dirty = false, pending = false, title = "Unnamed" }
+
+local function configStatus(status, message)
+	config.status = status
+	if config.label then
+		config.label.Text = status or config.title
+		config.label.TextColor3 = message and Theme.Danger or Theme.Text
 	end
+	if message then warn("[SannyHook] " .. message) end
+end
+
+local function saveConfig()
+	if not config.writable or not config.dirty then return end
 	local lines = {}
 	for id, value in pairs(State) do
 		local encoded = serializeValue(value)
@@ -226,47 +238,70 @@ local function saveConfig()
 		end
 	end
 	table.sort(lines)
-	pcall(writefile, CONFIG_FILE, table.concat(lines, "\n"))
-end
-
-local saveScheduled = false
-scheduleSave = function()
-	if not hasFileApi or saveScheduled then
+	local data = table.concat(lines, "\n")
+	local ok, result = pcall(writefile, CONFIG_FILE, data)
+	if not ok or result == false then
+		configStatus("Not saved", "Could not write settings. Changes are in memory only.")
 		return
 	end
-	saveScheduled = true
+	local readable, saved = pcall(readfile, CONFIG_FILE)
+	if not readable or type(saved) ~= "string" or saved:gsub("\r\n", "\n") ~= data then
+		configStatus("Unverified", "Could not verify saved settings. Further writes paused.")
+		config.writable = false
+		return
+	end
+	config.dirty = false
+	configStatus(nil)
+end
+
+scheduleSave = function()
+	if destroyed or not config.writable then return end
+	config.dirty = true
+	if config.pending then return end
+	config.pending = true
 	task.delay(0.4, function()
-		saveScheduled = false
-		saveConfig()
+		config.pending = false
+		if not destroyed then saveConfig() end
 	end)
 end
 
 local function loadConfig()
 	if not hasFileApi then
-		return false
+		configStatus("Session")
+		return
 	end
 	local ok, data = pcall(readfile, CONFIG_FILE)
-	if not ok or type(data) ~= "string" or data == "" then
-		return false
-	end
-	local loaded = false
-	for line in string.gmatch(data, "[^\r\n]+") do
-		local id, encoded = string.match(line, "^([^=]+)=(.+)$")
-		if id and encoded then
-			local value = deserializeValue(encoded)
-			if value ~= nil then
-				local setter = Setters[id]
-				if setter then
-					setter(value)
-					loaded = true
-				elseif State[id] ~= nil then
-					State[id] = value
-					loaded = true
-				end
+	if not ok or data == nil then
+		if type(isfile) == "function" then
+			local checked, exists = pcall(isfile, CONFIG_FILE)
+			if checked and exists == false then
+				config.writable = true
+				return
 			end
 		end
+		configStatus("Read only", "Settings could not be read. The existing file is protected.")
+		return
 	end
-	return loaded
+	-- Validate the whole file before applying any controls.
+	local values = {}
+	if type(data) == "string" then
+		for line in string.gmatch(data, "[^\r\n]+") do
+			local id, encoded = string.match(line, "^([^=]+)=(.+)$")
+			local value = nil
+			if encoded then value = deserializeValue(encoded) end
+			if not id or value == nil or (Setters[id] and typeof(value) ~= typeof(Defaults[id])) then
+				configStatus("Read only", "Invalid settings. The existing file is protected.")
+				return
+			end
+			if Setters[id] then values[id] = value end
+		end
+	end
+	if next(values) == nil then
+		configStatus("Read only", "No usable settings. The existing file is protected.")
+		return
+	end
+	for id, value in pairs(values) do Setters[id](value) end
+	config.writable = true
 end
 
 --// ScreenGui
@@ -409,7 +444,7 @@ beginPopup = function(id)
 	clickCatcher.Activated:Connect(closePopup)
 end
 
---// Menu definition (Farm is functional; other tabs are inert previews)
+--// Menu definition
 
 local LOCK_PARTS = {
 	"Head", "HumanoidRootPart", "Torso", "Left Arm", "Right Arm", "Left Leg", "Right Leg",
@@ -618,7 +653,7 @@ table.insert(TELEPORT_COLUMNS[2], { title = "Flight Controls", controls = {
 	Button("tp.stop", "Stop Flying", "tp_stop"),
 	Note("Click any island to fly there with smooth flight and Noclip."),
 	Note("Sea 2 and Sea 3 islands work only when you are in that sea."),
-	Note("Fly Speed is configured on the Farm tab."),
+	Note("Flight speed is automatic."),
 } })
 
 local MENU = {
@@ -662,7 +697,7 @@ local MENU = {
 				} },
 				{ title = "Quest", controls = {
 					Dropdown("farm.questMode", "Quest Selection", { "Auto (Best for Level)", "Current Quest", "Manual" }, "Auto (Best for Level)"),
-					Dropdown("farm.manualQuest", "Manual Quest", QUEST_LABELS, "Bandit [Lv. 5]"),
+					Dropdown("farm.manualQuest", "Manual Quest", QUEST_LABELS, QUEST_LABELS[1]),
 					Slider("farm.tpDelay", "Attack Interval (ms)", 50, 1000, 120, 0),
 				} },
 				{ title = "Movement & Timings", controls = {
@@ -951,7 +986,7 @@ local MENU = {
 					Button("functions.copy", "Copy Script Page", "copy"),
 					Button("functions.exit", "Exit", "exit"),
 					Note("PageUp toggles the menu. Drag the top bar to move it."),
-					Note("Farm tab is active for Blox Fruits. Other tabs are UI previews only."),
+					Note("Farm, Super Vision, Teleport, Custom Skins and Functions are active. Aimbot, Visuals and Rivals are previews. Crosshair includes the menu cursor option."),
 					Note("Build: " .. VERSION),
 				} },
 			},
@@ -1330,7 +1365,10 @@ do
 			rebind=function(v)
 				local on=v==true
 				State[id]=on
-				if id=="crosshair.mouseCursor" then forceCursor=on end
+				if id=="crosshair.mouseCursor" then
+					forceCursor=on
+					if syncCursor then syncCursor() end
+				end
 				slide(pill,{BackgroundColor3=on and C.Accent or C.Black})
 				slide(knob,{Position=off(on and 14 or 2,2),BackgroundColor3=on and C.White or C.Knob})
 				seen=true
@@ -1449,7 +1487,7 @@ do
 	edge(profile,rgb("16171B")); corner(profile,5)
 	icon(profile,"save",9,6,C.Text,C.Window)
 	box(profile,"Sep",34,0,1,28,rgb("16171B"))
-	local savedName=text(profile,"Unnamed",47,0,63,28,13,C.Text)
+	config.label=text(profile,config.title,42,0,70,28,12,C.Text)
 	chevron(profile,116,14,true,C.Text)
 	local scope=hit(head,"Scope",160,13,83,28,nil,3)
 	scope.BackgroundTransparency,scope.BackgroundColor3=0,C.Window
@@ -1696,8 +1734,12 @@ do
 			if choice=="Hide menu" then setVisible(false); return end
 			if choice=="Save snapshot" then
 				snapshot=table.clone(State)
-				savedName.Text="Snapshot"
-				saveConfig()
+				config.title="Snapshot"
+				if not config.status then config.label.Text=config.title end
+				if config.writable then
+					config.dirty=true
+					saveConfig()
+				end
 			elseif choice=="Load snapshot" then
 				for id,value in pairs(snapshot) do if Setters[id] then Setters[id](value) end end
 				scheduleSave()
@@ -1808,6 +1850,18 @@ do
 		elseif searchBar.Visible then showSearch(false)
 		elseif narrow and rail.Visible then toggleDrawer(false) end
 	end)
+	-- Restart the view, not the user's settings.
+	Actions.restart = function()
+		stopDrag()
+		closePopup()
+		mode="Global"
+		scopeLabel.Text=mode
+		showSearch(false)
+		for _,p in ipairs(pages) do p.obj.CanvasPosition=Vector2.zero end
+		nav.CanvasPosition=Vector2.zero
+		selectTab(MENU[1].id)
+		fit()
+	end
 	connect(gui:GetPropertyChangedSignal("AbsoluteSize"),fit)
 	fit()
 	root.Visible=false
@@ -1815,11 +1869,9 @@ end
 
 --// Load saved UI settings (after all controls are built)
 
-do
-	local ok, result = pcall(loadConfig)
-	if not (ok and result == true) then
-		-- No saved config: controls already hold their defaults.
-	end
+if not pcall(loadConfig) then
+	config.writable = false
+	configStatus("Read only", "Error loading settings. The existing file is protected.")
 end
 
 selectTab(MENU[1].id)
@@ -1854,19 +1906,23 @@ local function restoreMouseState()
 	end
 end
 
+syncCursor = function()
+	if visible and forceCursor and not destroyed then
+		saveMouseState()
+		forceCursorVisible()
+	else
+		restoreMouseState()
+	end
+end
+
 setVisible = function(v)
 	visible = v and true or false
 	animateVisibility(visible)
-	if visible then
-		saveMouseState()
-		if forceCursor then
-			forceCursorVisible()
-		end
-	else
+	if not visible then
 		closePopup()
 		activeSlider = nil
-		restoreMouseState()
 	end
+	syncCursor()
 end
 
 --// Functions tab actions (UI only)
@@ -1882,21 +1938,6 @@ Actions.reset = function()
 			State[id] = def
 		end
 	end
-	scheduleSave()
-end
-
-Actions.restart = function()
-	closePopup()
-	activeSlider = nil
-	for id, def in pairs(Defaults) do
-		local setter = Setters[id]
-		if setter then
-			setter(def)
-		else
-			State[id] = def
-		end
-	end
-	selectTab(MENU[1].id)
 	scheduleSave()
 end
 
@@ -1933,13 +1974,8 @@ end)
 --// Cursor keeper (menu usability only)
 
 RunService:BindToRenderStep("SannyHook_Cursor", Enum.RenderPriority.Last.Value, function()
-	if visible and forceCursor then
-		if not UserInputService.MouseIconEnabled then
-			UserInputService.MouseIconEnabled = true
-		end
-		if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
-			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-		end
+	if visible and forceCursor and not destroyed then
+		forceCursorVisible()
 	end
 end)
 
@@ -4291,7 +4327,11 @@ local function destroy()
 		return
 	end
 	destroyed = true
-	pcall(saveConfig)
+	-- Flush only unsaved changes; old delayed callbacks now see destroyed.
+	if config.dirty and config.writable then
+		local ok = pcall(saveConfig)
+		if not ok then warn("[SannyHook] Could not save settings on exit.") end
+	end
 	for model, entry in pairs(espEntries) do
 		destroyEspEntry(entry)
 		espEntries[model] = nil
