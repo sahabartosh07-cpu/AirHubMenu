@@ -1,6 +1,6 @@
 --!nonstrict
 --[[
-	Sanny hook — experience-aware menu
+	Sashuga Hook — experience-aware menu
 	Owner: sahabartosh07-cpu
 	Co-owner: jonnypups
 
@@ -8,7 +8,7 @@
 	to Rivals. Common controls and Functions are available everywhere.
 
 	Toggle menu: PageUp
-	Unload:      getgenv().SannyHook.Destroy()
+	Unload:      getgenv().SashugaHook.Destroy()
 ]]
 
 local Players = game:GetService("Players")
@@ -21,7 +21,14 @@ local CollectionService = game:GetService("CollectionService")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local VERSION = "2027.01.08-hook"
+local PROJECT = {
+	name = "Sashuga Hook",
+	version = "2027.01.08-hook",
+	tag = "[Sashuga Hook] ",
+	cursor = "SashugaHook_Cursor",
+	-- The primary key is first. Keep aliases so older menus still unload cleanly.
+	keys = {"SashugaHook", "SannyHook", "SannyProject", "AirHubUI"},
+}
 
 -- GameId is shared across an experience's places (including all three seas).
 local isBloxFruits = game.GameId == 994732206
@@ -43,15 +50,15 @@ do
 	end
 end
 
-if type(env.SannyHook) == "table" and type(env.SannyHook.Destroy) == "function" then
-	pcall(env.SannyHook.Destroy)
-elseif type(env.SannyProject) == "table" and type(env.SannyProject.Destroy) == "function" then
-	pcall(env.SannyProject.Destroy)
-elseif type(env.AirHubUI) == "table" and type(env.AirHubUI.Destroy) == "function" then
-	pcall(env.AirHubUI.Destroy)
+for _, key in ipairs(PROJECT.keys) do
+	local previous = env[key]
+	if type(previous) == "table" and type(previous.Destroy) == "function" then
+		pcall(previous.Destroy)
+		break
+	end
 end
 
-print("[SannyHook] build " .. VERSION .. " loaded (" .. gameLabel .. ")")
+print(PROJECT.tag .. "build " .. PROJECT.version .. " loaded (" .. gameLabel .. ")")
 
 --// Menu palette. All dimensions below are in 1x design pixels.
 local function rgb(hex)
@@ -153,7 +160,7 @@ local syncCursor
 
 --// Config persistence (UI settings only; needs executor file API)
 
-local CONFIG_FILE = "SannyHook_config.txt"
+local CONFIG_FILE = "SashugaHook_config.txt"
 local hasFileApi = (type(writefile) == "function" and type(readfile) == "function")
 
 local function isColorValue(v)
@@ -225,7 +232,7 @@ local function configStatus(status, message)
 		config.label.Text = status or config.title
 		config.label.TextColor3 = message and Theme.Danger or Theme.Text
 	end
-	if message then warn("[SannyHook] " .. message) end
+	if message then warn(PROJECT.tag .. message) end
 end
 
 local function saveConfig()
@@ -274,17 +281,31 @@ local function loadConfig()
 		configStatus("Session")
 		return
 	end
+	-- Never fall back to stale settings if the new file exists but is unreadable.
+	-- Only copy a validated legacy profile, and never write to the old file.
 	local ok, data = pcall(readfile, CONFIG_FILE)
+	local migrate = false
 	if not ok or data == nil then
-		if type(isfile) == "function" then
-			local checked, exists = pcall(isfile, CONFIG_FILE)
-			if checked and exists == false then
-				config.writable = true
-				return
-			end
+		local function missing(path)
+			if type(isfile) ~= "function" then return false end
+			local checked, exists = pcall(isfile, path)
+			return checked and exists == false
 		end
-		configStatus("Read only", "Settings could not be read. The existing file is protected.")
-		return
+		if not missing(CONFIG_FILE) then
+			configStatus("Read only", "Settings could not be read. The existing file is protected.")
+			return
+		end
+		local legacy = "SannyHook_config.txt"
+		ok, data = pcall(readfile, legacy)
+		if not ok or data == nil then
+			if missing(legacy) then
+				config.writable = true
+			else
+				configStatus("Read only", "Previous settings could not be read. Nothing was overwritten.")
+			end
+			return
+		end
+		migrate = true
 	end
 	-- Validate the whole file before applying any controls.
 	local values = {}
@@ -311,12 +332,16 @@ local function loadConfig()
 	end
 	for id, value in pairs(values) do Setters[id](value) end
 	config.writable = true
+	if migrate then
+		config.dirty = true
+		saveConfig()
+	end
 end
 
 --// ScreenGui
 
 local gui = create("ScreenGui", {
-	Name = "SannyHookUI",
+	Name = "SashugaHookUI",
 	IgnoreGuiInset = true,
 	ResetOnSpawn = false,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
@@ -1010,7 +1035,7 @@ local ALL_TABS = {
 					Button("functions.exit", "Exit", "exit"),
 					Note("PageUp toggles the menu. Drag the top bar to move it."),
 					Note("Game-specific tabs appear only in their own experience. Aimbot and Visuals are previews. Crosshair includes the menu cursor option."),
-					Note("Build: " .. VERSION),
+					Note(PROJECT.name .. " • Build: " .. PROJECT.version),
 				} },
 			},
 		},
@@ -1659,8 +1684,8 @@ do
 	curtain.BackgroundColor3,curtain.BackgroundTransparency,curtain.Visible=C.Black,.36,false
 	local rail=box(root,"Sidebar",1,1,168,611,C.Black,15,9)
 	logo(rail,14,9,false)
-	text(rail,"Sanny Hook",59,9,106,21,14,C.White,medium)
-	text(rail,gameLabel,59,29,100,14,9,C.TextMuted)
+	text(rail,PROJECT.name,57,9,108,21,14,C.White,medium)
+	text(rail,gameLabel,57,29,104,14,9,C.TextMuted)
 	box(rail,"Rule",9,54,150,1,rgb("14171E"))
 	local nav=scroll(rail,"Navigation",5,55,161,500)
 	nav.ScrollBarThickness=0
@@ -1668,8 +1693,8 @@ do
 	local foot=hit(rail,"Minimize",9,556,150,55,function() setVisible(false) end)
 	box(foot,"Rule",0,0,150,1,rgb("14171E"))
 	logo(foot,5,11,true)
-	text(foot,"Sanny Hook",49,9,88,20,14,C.White,medium)
-	headerStatusLabel=text(foot,"SYSTEM ONLINE",49,28,88,17,10,C.TextMuted)
+	text(foot,PROJECT.name,45,9,92,20,13,C.White,medium)
+	headerStatusLabel=text(foot,"SYSTEM ONLINE",45,28,92,17,10,C.TextMuted)
 	chevron(foot,142,28,false,C.White)
 	restoreButton=hit(gui,"Restore",12,76,45,45,function() setVisible(true) end,100)
 	restoreButton.Visible=false
@@ -2137,7 +2162,7 @@ end)
 
 --// Cursor keeper (menu usability only)
 
-RunService:BindToRenderStep("SannyHook_Cursor", Enum.RenderPriority.Last.Value, function()
+RunService:BindToRenderStep(PROJECT.cursor, Enum.RenderPriority.Last.Value, function()
 	if visible and forceCursor and not destroyed then
 		forceCursorVisible()
 	end
@@ -2334,7 +2359,7 @@ local function farmWarn(err)
 	local now = os.clock()
 	if now - farmState.lastWarn > 5 then
 		farmState.lastWarn = now
-		warn("[SannyHook] " .. tostring(err))
+		warn(PROJECT.tag .. tostring(err))
 	end
 end
 
@@ -4723,7 +4748,7 @@ local function createEspEntry(model, part, color, isPlayer)
 	local entry = { model = model, part = part, color = color, isPlayer = isPlayer }
 	pcall(function()
 		local h = Instance.new("Highlight")
-		h.Name = "SannyESP"
+		h.Name = "SashugaHookESP"
 		h.Adornee = model
 		h.FillColor = color
 		h.FillTransparency = 0.72
@@ -4735,7 +4760,7 @@ local function createEspEntry(model, part, color, isPlayer)
 	end)
 
 	local gui = Instance.new("BillboardGui")
-	gui.Name = "SannyESPText"
+	gui.Name = "SashugaHookESPText"
 	gui.AlwaysOnTop = true
 	gui.Adornee = part
 	gui.Size = UDim2.fromOffset(240, 46)
@@ -4758,7 +4783,7 @@ local function createEspEntry(model, part, color, isPlayer)
 	entry.textLabel = label
 
 	local boxGui = Instance.new("BillboardGui")
-	boxGui.Name = "SannyESPBox"
+	boxGui.Name = "SashugaHookESPBox"
 	boxGui.AlwaysOnTop = true
 	boxGui.Adornee = part
 	boxGui.Size = UDim2.fromOffset(64, 86)
@@ -5060,7 +5085,7 @@ local function addMorphPart(morphModel, hrp, name, size, offsetCF, color, materi
 	part.CFrame = hrp.CFrame * offsetCF
 	part.Parent = morphModel
 	local weld = Instance.new("WeldConstraint")
-	weld.Name = "SannySkinWeld"
+	weld.Name = "SashugaHookSkinWeld"
 	weld.Part0 = hrp
 	weld.Part1 = part
 	weld.Parent = part
@@ -5415,7 +5440,7 @@ do
 			if not ok then
 				releaseMesh()
 				status(def.name.." • Basic (3D unavailable)")
-				warn("[SannyHook] Cosmetic mesh unavailable; using parts: "..tostring(reason))
+				warn(PROJECT.tag .. "Cosmetic mesh unavailable; using parts: "..tostring(reason))
 				return
 			end
 			owned.ready=true
@@ -5522,7 +5547,7 @@ local function beginSkinMorph(name, builder, soundId)
 	skinState.saved = {}
 	skinState.char = char
 	local morphModel = Instance.new("Model")
-	morphModel.Name = "SannyMorph_" .. tostring(name):gsub("%s+", "_")
+	morphModel.Name = "SashugaHookMorph_" .. tostring(name):gsub("%s+", "_")
 	morphModel.Parent = char
 	skinState.model = morphModel
 	for _, obj in ipairs(char:GetChildren()) do
@@ -5551,7 +5576,7 @@ local function beginSkinMorph(name, builder, soundId)
 	local ok,reason=pcall(builder, morphModel, hrp)
 	if not ok then
 		clearSkinMorph()
-		warn("[SannyHook] Could not equip morph: "..tostring(reason))
+		warn(PROJECT.tag .. "Could not equip morph: "..tostring(reason))
 		return
 	end
 	skinState.activeName = name
@@ -5590,7 +5615,7 @@ local function destroy()
 	-- Flush only unsaved changes; old delayed callbacks now see destroyed.
 	if config.dirty and config.writable then
 		local ok = pcall(saveConfig)
-		if not ok then warn("[SannyHook] Could not save settings on exit.") end
+		if not ok then warn(PROJECT.tag .. "Could not save settings on exit.") end
 	end
 	for model, entry in pairs(espEntries) do
 		destroyEspEntry(entry)
@@ -5607,7 +5632,7 @@ local function destroy()
 	closePopup()
 	restoreMouseState()
 	pcall(function()
-		RunService:UnbindFromRenderStep("SannyHook_Cursor")
+		RunService:UnbindFromRenderStep(PROJECT.cursor)
 	end)
 	for i = #connections, 1, -1 do
 		local conn = connections[i]
@@ -5619,21 +5644,16 @@ local function destroy()
 	if gui then
 		gui:Destroy()
 	end
-	if env.SannyHook == api then
-		env.SannyHook = nil
-	end
-	if env.SannyProject == api then
-		env.SannyProject = nil
-	end
-	if env.AirHubUI == api then
-		env.AirHubUI = nil
+	for _, key in ipairs(PROJECT.keys) do
+		if env[key] == api then env[key] = nil end
 	end
 end
 
 api = {
 	State = State,
 	Menu = MENU,
-	Version = VERSION,
+	Name = PROJECT.name,
+	Version = PROJECT.version,
 	SetVisible = setVisible,
 	Toggle = function()
 		setVisible(not visible)
@@ -5642,9 +5662,7 @@ api = {
 	Destroy = destroy,
 }
 
-env.SannyHook = api
-env.SannyProject = api
-env.AirHubUI = api
+for _, key in ipairs(PROJECT.keys) do env[key] = api end
 
 -- Embedded model data (Zstd + Base64, geometry / palette only).
 MorphStudio.sahurData = [=[
